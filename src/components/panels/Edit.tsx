@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Music, Sparkles, Trash2, Upload } from 'lucide-react';
-import type { Aspect, Clip, Fit } from '../../types';
-import { toast, useApp, useSettings } from '../../store';
-import { Field, Section, Seg, Slider, Toggle } from '../ui';
+import { Copy, Music, Plus, RefreshCw, ScanFace, Sparkles, Trash2, Upload } from 'lucide-react';
+import type { Aspect, Clip, Fit, Part, ZoomLevel } from '../../types';
+import { toast, useApp, usePlayhead, useSettings } from '../../store';
+import { srcDuration } from '../../lib/segments';
+import { framingFresh } from '../../lib/framing';
+import { KIND_LABEL } from '../../lib/channels';
+import { seek } from '../../lib/player';
+import { Field, Progress, Section, Seg, Slider, Toggle } from '../ui';
 import { fmtTime } from '../../lib/utils';
 import { rewriteMeta } from '../../lib/rewrite';
+import { regenSubs } from '../../lib/subtitles';
 import { musicFiles } from '../../lib/exporter';
 
 export function TimeInput({ label, value, onChange, max }: { label: string; value: number; onChange: (v: number) => void; max: number }) {
@@ -52,14 +57,51 @@ export function InfoPanel({ clip }: { clip: Clip }) {
 
   const canAi = !!apiKey && !!project?.transcript;
 
+  const regenIfAuto = (extra: Part[]) => {
+    const next = { ...clip, extra };
+    if (project?.transcript && !clip.subs.edited) {
+      updateClip(clip.id, { extra, subs: regenSubs(project.transcript, next) });
+    } else updateClip(clip.id, { extra });
+  };
+  const setExtra = (extra: Part[]) => regenIfAuto(extra);
+  const addPart = () => {
+    const dur = project?.duration ?? 0;
+    const last = clip.extra[clip.extra.length - 1] ?? { s: clip.start, e: clip.end };
+    let s = usePlayhead.getState().t;
+    // playhead masih di dalam klip: ambil 15 detik setelah bagian terakhir
+    if (s >= clip.start - 0.5 && s <= last.e + 0.5) s = last.e + 1;
+    s = Math.max(0, Math.min(s, dur - 2));
+    regenIfAuto([...clip.extra, { s, e: Math.min(dur, s + 15) }]);
+    toast('Bagian baru ditambahkan. Atur waktunya di sini atau lompat ke bagian itu di timeline.', 'info');
+  };
+
   return (
     <div>
       <Section title="Waktu klip">
+        <p className="text-xs font-bold text-mute">Bagian 1</p>
         <div className="grid grid-cols-2 gap-3">
           <TimeInput label="Mulai" value={clip.start} max={clip.end - 1} onChange={(v) => updateClip(clip.id, { start: v })} />
           <TimeInput label="Selesai" value={clip.end} max={project?.duration ?? clip.end} onChange={(v) => updateClip(clip.id, { end: Math.max(v, clip.start + 1) })} />
         </div>
-        <p className="text-xs text-mute">Ketik dalam format menit:detik, misalnya 12:34.5. Durasi klip {fmtTime(clip.end - clip.start, true)}.</p>
+        {clip.extra.map((p, i) => (
+          <div key={i} className="space-y-2 rounded-2xl border border-line p-2.5">
+            <div className="flex items-center justify-between">
+              <button className="text-xs font-bold text-primary hover:underline" onClick={() => seek(p.s)}>Bagian {i + 2} (disambung)</button>
+              <button className="icon-btn !h-7 !w-7" aria-label={`Hapus bagian ${i + 2}`} onClick={() => setExtra(clip.extra.filter((_, k) => k !== i))}><Trash2 size={14} /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <TimeInput label="Mulai" value={p.s} max={p.e - 1} onChange={(v) => setExtra(clip.extra.map((q, k) => (k === i ? { ...q, s: Math.min(v, q.e - 1) } : q)))} />
+              <TimeInput label="Selesai" value={p.e} max={project?.duration ?? p.e} onChange={(v) => setExtra(clip.extra.map((q, k) => (k === i ? { ...q, e: Math.max(v, q.s + 1) } : q)))} />
+            </div>
+          </div>
+        ))}
+        <button className="btn btn-soft btn-sm w-full" onClick={addPart} disabled={clip.extra.length >= 4}>
+          <Plus size={14} /> Sambung bagian lain (klip lompat)
+        </button>
+        <p className="text-xs text-mute">
+          Ketik dalam format menit:detik, misalnya 29:15. Bagian tambahan diputar setelah bagian 1 dan jadi satu klip.
+          Durasi total {fmtTime(srcDuration(clip), true)}.
+        </p>
       </Section>
 
       <Section
@@ -93,6 +135,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
           <span className="chip">Skor {clip.score}</span>
           {clip.scoreAi !== null && <span className="chip">Penilaian AI {clip.scoreAi}</span>}
           <span className="chip">Energi suara {clip.scoreEnergy}</span>
+          {clip.category && <span className="chip">{KIND_LABEL[clip.category]}</span>}
         </div>
         <p className="text-sm text-mute">{clip.reason || 'Klip ini kamu buat sendiri.'}</p>
       </Section>
@@ -118,8 +161,10 @@ const LOOKS: { name: string; b: number; c: number; s: number }[] = [
 ];
 
 export function FramePanel({ clip }: { clip: Clip }) {
-  const { updateClip } = useApp();
+  const { updateClip, framingBusy, ensureFraming, file } = useApp();
   const set = (p: Partial<Clip>) => updateClip(clip.id, p);
+  const busy = framingBusy?.id === clip.id ? framingBusy : null;
+  const fresh = framingFresh(clip);
   return (
     <div>
       <Section title="Rasio video">
@@ -138,9 +183,25 @@ export function FramePanel({ clip }: { clip: Clip }) {
           <>
             <Field label="Cara mengisi bingkai">
               <Seg<Fit> value={clip.fit} onChange={(v) => set({ fit: v })} options={[
+                { v: 'fokus', label: 'Fokus narasumber', title: 'Bingkai otomatis mengikuti orang yang sedang bicara' },
                 { v: 'blur', label: 'Latar blur' }, { v: 'crop', label: 'Potong' }, { v: 'fit', label: 'Bar hitam' },
               ]} />
             </Field>
+            {clip.fit === 'fokus' && (
+              <div className="space-y-2 rounded-2xl bg-raised px-3 py-2.5 text-xs">
+                <p className="flex items-center gap-1.5 font-bold"><ScanFace size={14} className="text-primary" />
+                  {busy ? `Mencari wajah dan siapa yang bicara… ${Math.round(busy.ratio * 100)}%`
+                    : !fresh ? 'Belum dianalisis. Akan dianalisis otomatis.'
+                    : clip.framing.status === 'failed' ? 'Deteksi wajah gagal, memakai posisi manual.'
+                    : `Siap: ${clip.framing.keys.length} titik bingkai, ${clip.framing.keys.filter((k) => k.cut).length} pergantian kamera.`}
+                </p>
+                {busy && <Progress value={busy.ratio} />}
+                <p className="text-mute">Bingkai mengikuti narasumber yang sedang bicara dan bergeser halus saat pembicara berganti. Saat kamera berganti, bingkai ikut pindah langsung.</p>
+                <button className="btn btn-soft btn-sm w-full" disabled={!!framingBusy || !file} onClick={() => ensureFraming(clip.id, true)}>
+                  <RefreshCw size={14} /> Analisis ulang
+                </button>
+              </div>
+            )}
             {clip.fit === 'crop' && (
               <>
                 <Slider label="Posisi mendatar" value={clip.posX} min={0} max={1} step={0.01} onChange={(v) => set({ posX: v })} format={(v) => `${Math.round(v * 100)}%`} hint="Atau geser langsung di pratinjau." />
@@ -149,6 +210,13 @@ export function FramePanel({ clip }: { clip: Clip }) {
             )}
           </>
         )}
+      </Section>
+
+      <Section title="Efek zoom">
+        <Seg<ZoomLevel> value={clip.zoom} onChange={(v) => set({ zoom: v })} options={[
+          { v: 'mati', label: 'Mati' }, { v: 'halus', label: 'Halus' }, { v: 'sedang', label: 'Sedang' },
+        ]} />
+        <p className="text-xs text-mute">Gambar membesar pelan-pelan di tiap shot (halus 6%, sedang 11%), lalu kembali saat kamera atau bagian berganti.</p>
       </Section>
 
       <Section title="Kecepatan">

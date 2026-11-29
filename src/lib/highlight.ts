@@ -1,8 +1,10 @@
-import type { AnalysisOptions, Clip, ContentStyle, EnergyData, Segment, Transcript } from '../types';
+import type { AnalysisOptions, Clip, ClipKind, ContentStyle, EnergyData, Part, Segment, Transcript } from '../types';
+import { KIND_LABEL } from './channels';
 import { chatJson } from './openai';
 import { meanEnergy, nearestSilence } from './audio';
 import { makeClip, type ClipDefaults } from './clipDefaults';
-import { buildSubLines } from './subtitles';
+import { buildPartsLines } from './subtitles';
+import { partsOf, srcDuration } from './segments';
 import { clamp, fmtTime } from './utils';
 
 interface Candidate {
@@ -14,7 +16,18 @@ interface Candidate {
   description: string;
   hashtags: string[];
   reason: string;
+  category: string;
+  extra_parts: { start_id: number; end_id: number }[];
 }
+
+const KIND_HINT: Record<ClipKind, string> = {
+  penting: 'pernyataan kunci, fakta atau informasi baru, penjelasan inti yang penting diketahui penonton',
+  humor: 'momen lucu atau receh: celetukan, candaan, plesetan, jawaban nyeleneh, reaksi spontan, tawa bersama (cari juga penanda seperti "haha", "wkwk", "(tertawa)"), situasi absurd',
+  quote: 'kalimat yang gampang dikutip: tegas, padat, bisa berdiri sendiri sebagai kutipan',
+  kontroversial: 'opini tajam, kritik, perdebatan, pernyataan yang memancing pro dan kontra',
+  emosional: 'cerita pribadi, pengakuan, momen haru, marah, atau kecewa',
+  tips: 'tips, cara, saran praktis, atau penjelasan "ternyata begitu" yang bisa langsung dipakai',
+};
 
 const STYLE_HINT: Record<ContentStyle, string> = {
   podcast: 'podcast atau obrolan panjang. Cari opini tajam, cerita pribadi, pengakuan, debat, dan kalimat yang gampang dikutip.',
@@ -44,10 +57,20 @@ const SCHEMA = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['start_id', 'end_id', 'score', 'title', 'hook', 'description', 'hashtags', 'reason'],
+          required: ['start_id', 'end_id', 'extra_parts', 'category', 'score', 'title', 'hook', 'description', 'hashtags', 'reason'],
           properties: {
             start_id: { type: 'integer' },
             end_id: { type: 'integer' },
+            extra_parts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['start_id', 'end_id'],
+                properties: { start_id: { type: 'integer' }, end_id: { type: 'integer' } },
+              },
+            },
+            category: { type: 'string' },
             score: { type: 'integer' },
             title: { type: 'string' },
             hook: { type: 'string' },
@@ -63,6 +86,11 @@ const SCHEMA = {
 
 export function systemPrompt(opts: AnalysisOptions, lang: string): string {
   const out = lang && lang !== 'auto' ? LANG_NAME[lang] || lang : 'bahasa yang sama dengan transkrip';
+  const kinds: ClipKind[] = opts.kinds?.length ? opts.kinds : ['penting'];
+  const kindText = kinds.map((k) => `- "${k}" (${KIND_LABEL[k]}): ${KIND_HINT[k]}`).join('\n');
+  const jump = opts.allowJump
+    ? `- Klip boleh dirangkai dari beberapa bagian yang berjauhan (maksimal 3 bagian) kalau digabung jadi satu cerita atau satu argumen yang utuh, misalnya pertanyaan di menit 29 lalu jawabannya di menit 35. Bagian utama diisi di "start_id"/"end_id", bagian tambahan di "extra_parts" sesuai urutan tayang. Total durasi semua bagian tetap mengikuti durasi target. Kalau tidak perlu, isi "extra_parts" dengan [].`
+    : `- Isi "extra_parts" dengan [] (klip hanya satu bagian).`;
   return `Kamu editor video media daring yang biasa memilih potongan terbaik dari tayangan panjang untuk dijadikan video pendek (Shorts, Reels, TikTok).
 
 Jenis tayangan: ${STYLE_HINT[opts.contentStyle]}
@@ -73,6 +101,10 @@ Cara memilih klip:
 - Utamakan emosi, informasi baru, kutipan kuat, humor, dan momen puncak. Hindari basa-basi, sapaan, iklan, dan bagian yang butuh konteks panjang.
 - Durasi tiap klip sekitar ${opts.targetDur} detik (boleh antara ${Math.round(opts.targetDur * 0.6)} dan ${Math.round(opts.targetDur * 1.4)} detik).
 - Klip tidak boleh saling tumpang tindih.
+${jump}
+
+Jenis momen yang dicari (hanya ini, isi "category" dengan salah satu kode berikut):
+${kindText}
 - "score" adalah nilai 0 sampai 100 untuk potensi ditonton sampai habis dan dibagikan. Jujur dalam menilai; jangan beri semua klip nilai tinggi.
 
 Cara menulis (dalam ${out}):
@@ -84,7 +116,7 @@ Cara menulis (dalam ${out}):
 - "reason": satu kalimat singkat kenapa bagian ini layak jadi klip.
 - Jangan mengarang fakta yang tidak ada di transkrip.
 
-Transkrip berbentuk baris "#nomor [menit:detik] teks". Isi "start_id" dan "end_id" dengan nomor baris pertama dan terakhir dari klip (keduanya ikut dipakai). Balas hanya dengan JSON sesuai skema.`;
+Transkrip berbentuk baris "#nomor [menit:detik] teks". Isi "start_id" dan "end_id" dengan nomor baris pertama dan terakhir dari klip (keduanya ikut dipakai). Cara yang sama untuk tiap bagian di "extra_parts". Balas hanya dengan JSON sesuai skema.`;
 }
 
 function segLine(s: Segment): string {
@@ -139,6 +171,17 @@ export async function findHighlightsAi(a: FindArgs): Promise<Clip[]> {
   const maxD = options.targetDur * 1.5;
   const made: Clip[] = [];
 
+  const segRange = (a0: number, a1: number): Part | null => {
+    const j0 = clamp(Math.round(a0), 0, segs.length - 1);
+    const j1 = clamp(Math.round(a1), 0, segs.length - 1);
+    if (j1 < j0) return null;
+    const prevEnd = segs[j0 - 1]?.e ?? 0;
+    const nextStart = segs[j1 + 1]?.s ?? a.duration;
+    const ps = Math.max(prevEnd + 0.05, segs[j0].s - 0.15, 0);
+    const pe = Math.min(segs[j1].e + 0.25, Math.max(segs[j1].e, nextStart - 0.02), a.duration);
+    return pe - ps >= 2 ? { s: ps, e: pe } : null;
+  };
+
   for (const c of all) {
     const i0 = clamp(Math.round(c.start_id), 0, segs.length - 1);
     let i1 = clamp(Math.round(c.end_id), 0, segs.length - 1);
@@ -157,12 +200,29 @@ export async function findHighlightsAi(a: FindArgs): Promise<Clip[]> {
     const cap = Math.max(end, nextStart - 0.02);
     end = Math.min(end + 0.3, cap, a.duration);
 
+    // bagian tambahan (klip lompat): tidak boleh tumpang tindih dengan bagian lain
+    const extra: Part[] = [];
+    if (options.allowJump) {
+      for (const xp of (c.extra_parts || []).slice(0, 2)) {
+        const r = segRange(xp.start_id, xp.end_id);
+        if (!r) continue;
+        const all2 = [{ s: start, e: end }, ...extra];
+        if (all2.some((q) => r.s < q.e && r.e > q.s)) continue;
+        if (srcDuration({ start, end, extra: [...extra, r] }) > maxD * 1.15) continue;
+        extra.push(r);
+      }
+    }
+
     const energyScore = meanEnergy(energy, start, end);
     const ai = clamp(Math.round(c.score), 0, 100);
     const final = Math.round(ai * 0.82 + energyScore * 100 * 0.18);
     const tags = (c.hashtags || []).map((t) => t.replace(/^#+/, '').replace(/\s+/g, '')).filter(Boolean).slice(0, 6);
+    const kinds: string[] = options.kinds?.length ? options.kinds : ['penting'];
+    const category = (kinds.includes(c.category) ? c.category : kinds[0]) as ClipKind;
     made.push(
       makeClip(start, end, defaults, {
+        extra,
+        category,
         title: c.title?.trim() || 'Klip tanpa judul',
         hook: c.hook?.trim() || '',
         description: c.description?.trim() || '',
@@ -180,7 +240,7 @@ export async function findHighlightsAi(a: FindArgs): Promise<Clip[]> {
 
 export function withSubs(c: Clip, tr: Transcript | null): Clip {
   if (!tr) return c;
-  const lines = buildSubLines(tr, c.start, c.end, c.subs.maxWords);
+  const lines = buildPartsLines(tr, partsOf(c), c.subs.maxWords);
   return { ...c, subs: { ...c.subs, enabled: lines.length > 0, lines, genStart: c.start, genEnd: c.end } };
 }
 

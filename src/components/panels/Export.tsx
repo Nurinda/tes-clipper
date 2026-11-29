@@ -5,6 +5,7 @@ import { toast, useApp } from '../../store';
 import { Field, Progress, Seg, Toggle } from '../ui';
 import { DEFAULT_EXPORT, outputSize, type ExportOptions } from '../../lib/ffargs';
 import { downloadBlob, fmtBytes } from '../../lib/utils';
+import { outDuration } from '../../lib/segments';
 
 export default function ExportPanel({ clip }: { clip: Clip }) {
   const { project, file, video, jobs, exporting, runExport, cancelExport, downloadAll, clearJobs } = useApp();
@@ -12,7 +13,7 @@ export default function ExportPanel({ clip }: { clip: Clip }) {
   const set = (p: Partial<ExportOptions>) => setO((x) => ({ ...x, ...p }));
   const [W, H] = outputSize(clip.aspect, o.res, video.w, video.h);
   const done = jobs.filter((j) => j.status === 'selesai');
-  const dur = clip.end - clip.start;
+  const dur = outDuration(clip);
 
   const run = (ids: string[]) => {
     if (!file) { toast('Pilih file videonya dulu.', 'error'); return; }
@@ -32,7 +33,7 @@ export default function ExportPanel({ clip }: { clip: Clip }) {
         </Field>
         {o.mode === 'cepat' ? (
           <p className="rounded-2xl bg-raised px-3 py-2 text-xs text-mute">
-            Hanya memotong, tanpa mengubah rasio, subtitle, teks, atau warna. Selesai dalam hitungan detik, tapi titik mulainya bisa bergeser ke keyframe terdekat.
+            Hanya memotong (dan menyambung bagian klip lompat), tanpa mengubah rasio, subtitle, teks, logo, endtag, atau warna. Selesai dalam hitungan detik, tapi titik mulainya bisa bergeser ke keyframe terdekat.
           </p>
         ) : (
           <>
@@ -50,6 +51,7 @@ export default function ExportPanel({ clip }: { clip: Clip }) {
         )}
         <div className="space-y-2">
           <Toggle checked={o.srt} onChange={(v) => set({ srt: v })} label="Sertakan berkas subtitle (.srt)" />
+          {clip.fit === 'fokus' && o.mode === 'render' && <p className="text-xs text-mute">Fokus narasumber: wajah dianalisis dulu sebelum render kalau belum.</p>}
           <Toggle checked={o.thumb} onChange={(v) => set({ thumb: v })} label="Sertakan sampul bergaya kumparan (.jpg)" />
           <Toggle checked={o.meta} onChange={(v) => set({ meta: v })} label="Sertakan judul dan deskripsi (.txt)" />
         </div>

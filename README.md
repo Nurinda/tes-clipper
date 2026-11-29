@@ -11,8 +11,10 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - Model GPT memilih momen terbaik, memberi skor, judul, teks pembuka, deskripsi, tagar, dan alasan
 - Skor digabung dengan analisis naik-turunnya suara
 - Batas klip mengikuti batas kalimat, bukan dipotong di tengah kata
+- Pilih jenis momen di awal: penting, humor/receh, quote, kontroversial, emosional, tips (boleh lebih dari satu). Tiap klip diberi label jenisnya
+- Klip lompat: satu klip bisa dirangkai dari beberapa bagian yang berjauhan (misalnya 29:15–29:30 disambung 35:10–35:25), dipilih AI atau ditambah manual di tab Info
 - Mode tanpa AI: klip dipilih dari bagian dengan suara paling hidup
-- Pengaturan durasi target, jumlah klip, jenis tayangan, dan bahasa
+- Pengaturan durasi target, jumlah klip, jenis tayangan, bahasa, dan channel
 
 **Sampul otomatis**
 - Tiap klip otomatis dapat sampul: beberapa frame dinilai dari ketajaman, cahaya, warna, dan wajah (kalau browser mendukung), lalu yang terbaik dipilih
@@ -24,8 +26,11 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 **Editor**
 - Timeline dengan gelombang suara, geser titik mulai/selesai, zoom, bagi klip, rapikan jeda
 - Rasio 9:16, 1:1, 4:5, 16:9, atau asli. Isi bingkai: latar blur, potong (bisa digeser), atau bar hitam
-- Subtitle otomatis dari transkrip, bisa disunting. Gaya: karaoke (kata menyala), kotak, garis tebal, minimal
+- Fokus narasumber: wajah dideteksi di browser (MediaPipe), bingkai 9:16 mengikuti orang yang sedang bicara (dilihat dari gerak mulut), bergeser halus saat pembicara berganti dan pindah langsung saat kamera berganti
+- Efek zoom halus per shot (mati / halus 6% / sedang 11%)
+- Subtitle otomatis dari transkrip, bisa disunting. Gaya baru **Dinamis**: putih, huruf kapital, kata muncul satu per satu, ukuran huruf menyesuaikan panjang kalimat, dan posisinya berpindah ke ruang kosong di samping narasumber (bisa diatur per baris). Gaya **Caption**: subtitle kecil di sepertiga bawah dengan kata kunci disorot. Gaya lama (karaoke, kotak, garis tebal, minimal) tetap ada
 - Teks di layar dengan waktu muncul, posisi, ukuran, warna, dan latar
+- Branding channel (sementara kumparanTEKNO): logo, kredit aset, endtag resmi dengan transisi green screen, font dan warna sesuai guideline
 - Logo kumparan atau logo unggahan di sudut video
 - Volume, ratakan suara, fade, musik latar, kecepatan 0,5x sampai 2x
 - Kecerahan, kontras, saturasi, dan beberapa gaya warna
@@ -57,7 +62,22 @@ npm run build
 npm run preview
 ```
 
-Saat `dev` dan `build`, skrip `scripts/prepare-assets.mjs` menyalin mesin ffmpeg dari `node_modules` ke `public/ffmpeg`. Folder itu sengaja tidak ikut di-commit (ukurannya sekitar 30 MB).
+Saat `dev` dan `build`, skrip `scripts/prepare-assets.mjs` menyalin mesin ffmpeg dari `node_modules` ke `public/ffmpeg` dan mesin deteksi wajah MediaPipe ke `public/mediapipe`. Kedua folder itu sengaja tidak ikut di-commit. Model wajah ada di `public/models/face_landmarker.task`.
+
+## Menambah atau mengganti aset channel
+
+Daftar channel ada di `src/lib/channels.ts`, asetnya di `public/channels/<id>/`:
+
+| Berkas | Isi |
+|---|---|
+| `logo-stacked.png` | Logo putih transparan di sudut kanan atas video |
+| `logo-horizontal.png` | Logo versi mendatar (cadangan) |
+| `endtag-vertikal.mp4` | Endtag 9:16. Warna hijau (#0FFD12) jadi transisi di atas klip |
+| `endtag-landscape.mp4` | Endtag 16:9 |
+
+Untuk mengganti aset, timpa berkasnya dengan nama yang sama. Untuk channel baru, tambah satu entri di `CHANNELS` (ukuran logo, margin, area aman teks, font, warna sorotan, teks kredit) dan folder asetnya.
+
+Font subtitle Geist ExtraBold dan Funnel Display SemiBold (lisensi SIL OFL, lihat `public/fonts/OFL-*.txt`) dibuat statis dari versi variabel Google Fonts supaya bisa dipakai libass.
 
 ## Upload ke GitHub
 

@@ -4,3 +4,4 @@ public/ffmpeg
 *.local
 .DS_Store
 *.tsbuildinfo
+public/mediapipe

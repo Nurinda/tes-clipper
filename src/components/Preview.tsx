@@ -4,7 +4,11 @@ import type { Clip } from '../types';
 import { ASPECT_RATIO } from '../types';
 import { useApp, usePlayhead } from '../store';
 import { player, togglePlay } from '../lib/player';
-import { FONT_FILES } from '../lib/subtitles';
+import { FONT_FILES, isDynamic, layoutClip } from '../lib/subtitles';
+import { mappedParts, partsOf, srcToOut } from '../lib/segments';
+import { cropPosAt, zoomAt, zoomStarts } from '../lib/framing';
+import { CHANNELS, asset } from '../lib/channels';
+import { loadSubFonts } from '../lib/sublayout';
 
 function BlurBg({ video, w, h }: { video: HTMLVideoElement | null; w: number; h: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -65,32 +69,47 @@ export default function Preview({ clip }: { clip: Clip }) {
 
   useEffect(() => { if (vref.current) { vref.current.playbackRate = clip.speed; vref.current.volume = Math.min(1, clip.volume); } }, [clip.speed, clip.volume, videoUrl]);
 
-  // loop pemutaran di dalam rentang klip
+  // loop pemutaran di dalam rentang klip, melompat dari bagian ke bagian
+  const partsKey = partsOf(clip).map((p) => `${p.s}-${p.e}`).join(',');
   useEffect(() => {
     const v = vref.current;
     if (!v) return;
+    const parts = partsOf(clip);
     let raf = 0;
+    let curPart = 0;
     const tick = () => {
       if (!v.paused) {
-        if (v.currentTime >= clip.end - 0.02 || v.currentTime < clip.start - 0.3) {
-          v.currentTime = clip.start;
+        const ct = v.currentTime;
+        const p = parts[curPart];
+        if (!p || ct < p.s - 0.3 || ct > p.e + 0.5) {
+          // posisi di luar bagian yang sedang diputar (misalnya habis klik timeline)
+          const k = parts.findIndex((q) => ct >= q.s - 0.05 && ct < q.e);
+          if (k >= 0) curPart = k; else { curPart = 0; v.currentTime = parts[0].s; }
+        } else if (ct >= p.e - 0.02) {
+          curPart = (curPart + 1) % parts.length;
+          v.currentTime = parts[curPart].s;
         }
         usePlayhead.getState().set(v.currentTime);
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const onPlay = () => { usePlayhead.getState().setPlaying(true); if (v.currentTime >= clip.end - 0.05 || v.currentTime < clip.start) v.currentTime = clip.start; };
+    const onPlay = () => {
+      usePlayhead.getState().setPlaying(true);
+      const k = parts.findIndex((q) => v.currentTime >= q.s - 0.05 && v.currentTime < q.e - 0.05);
+      if (k < 0) { curPart = 0; v.currentTime = parts[0].s; } else curPart = k;
+    };
     const onPause = () => usePlayhead.getState().setPlaying(false);
     const onSeeked = () => usePlayhead.getState().set(v.currentTime);
     v.addEventListener('play', onPlay); v.addEventListener('pause', onPause); v.addEventListener('seeked', onSeeked);
     return () => { cancelAnimationFrame(raf); v.removeEventListener('play', onPlay); v.removeEventListener('pause', onPause); v.removeEventListener('seeked', onSeeked); };
-  }, [clip.start, clip.end, videoUrl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partsKey, videoUrl]);
 
   // geser bingkai (mode potong tengah)
   const drag = useRef<{ x: number; y: number; px: number; py: number; moved: boolean } | null>(null);
   const vr = video.w / video.h;
-  const cover = clip.fit === 'crop' || clip.aspect === 'asli';
+  const cover = clip.fit === 'crop' || clip.fit === 'fokus' || clip.aspect === 'asli';
   const overflowX = Math.max(0, (vr > ar ? fh * vr - fw : 0));
   const overflowY = Math.max(0, (vr < ar ? fw / vr - fh : 0));
 
@@ -103,7 +122,7 @@ export default function Preview({ clip }: { clip: Clip }) {
     if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
-    if (!d.moved || !cover) return;
+    if (!d.moved || !cover || clip.fit === 'fokus') return;
     setHint(false);
     const patch: Partial<Clip> = {};
     if (overflowX > 1) patch.posX = Math.min(1, Math.max(0, d.px - dx / overflowX));
@@ -118,25 +137,48 @@ export default function Preview({ clip }: { clip: Clip }) {
 
   const css = `brightness(${1 + clip.brightness * 1.6}) contrast(${clip.contrast}) saturate(${clip.saturation})`;
   const font = FONT_FILES[clip.subs.font];
-  const line = clip.subs.enabled ? clip.subs.lines.find((l) => t >= l.s && t < l.e) : undefined;
+  const dynamic = isDynamic(clip);
+  const line = clip.subs.enabled && !dynamic ? clip.subs.lines.find((l) => t >= l.s && t < l.e) : undefined;
   const subFs = (fw * clip.subs.size) / 100;
-  const rel = t - clip.start;
+  const rel = srcToOut(clip, t) ?? Math.max(0, t - clip.start);
+
+  // tata letak subtitle dinamis (dihitung ulang kalau ukuran pratinjau atau isi berubah)
+  const [fontTick, setFontTick] = useState(0);
+  useEffect(() => { loadSubFonts().then(() => setFontTick((x) => x + 1)); }, []);
+  const blocks = useMemo(
+    () => (clip.subs.enabled && dynamic ? layoutClip(clip, fw, fh, video.w, video.h) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clip.subs, clip.framing, clip.fit, clip.aspect, clip.speed, clip.start, clip.end, clip.extra, clip.channel, fw, fh, video.w, video.h, fontTick, dynamic],
+  );
+  const shown = blocks.flatMap((b) => b.words.filter((w) => rel >= w.s && rel < w.e));
+
+  // bingkai mengikuti narasumber + zoom halus
+  const pos = cropPosAt(clip, t, video.w, video.h);
+  const starts = useMemo(() => zoomStarts(clip), [clip]);
+  const zoom = zoomAt(clip, rel, starts);
+  const ch = clip.channel ? CHANNELS[clip.channel] : null;
+  const crossing = mappedParts(clip).length > 1;
 
   const subPos = useMemo(() => {
     const p = clip.subs.position;
     return p === 'atas' ? { top: '9%' } : p === 'tengah' ? { top: '50%', transform: 'translateY(-50%)' } : { bottom: '12%' };
   }, [clip.subs.position]);
 
-  const wmSrc = clip.watermark.source === 'custom' ? clip.watermark.customDataUrl : clip.watermark.source === 'kumparan' ? '/wm-kumparan.png' : '/wm-kumparan-putih.png';
+  const wmCh = clip.watermark.source === 'channel' && ch ? ch : null;
+  const wmSrc = clip.watermark.source === 'custom' ? clip.watermark.customDataUrl
+    : wmCh ? asset(wmCh.logo)
+    : clip.watermark.source === 'kumparan' ? '/wm-kumparan.png' : '/wm-kumparan-putih.png';
+  const mx = wmCh ? fw * wmCh.logoInset[0] / 100 : fw * 0.04;
+  const my = wmCh && fh > fw ? fh * wmCh.logoInset[1] / 100 : mx;
   const wmPos: Record<string, React.CSSProperties> = {
-    ka: { top: '4%', right: '4%' }, ki: { top: '4%', left: '4%' }, ba: { bottom: '4%', right: '4%' }, bi: { bottom: '4%', left: '4%' },
+    ka: { top: my, right: mx }, ki: { top: my, left: mx }, ba: { bottom: my, right: mx }, bi: { bottom: my, left: mx },
   };
 
   return (
     <div ref={wrap} className="flex w-full justify-center">
       <div
         className="relative select-none overflow-hidden rounded-2xl bg-black shadow-lg ring-1 ring-line"
-        style={{ width: fw, height: fh, touchAction: cover ? 'none' : 'auto', cursor: cover && (overflowX > 1 || overflowY > 1) ? 'grab' : 'pointer' }}
+        style={{ width: fw, height: fh, touchAction: cover ? 'none' : 'auto', cursor: cover && clip.fit !== 'fokus' && (overflowX > 1 || overflowY > 1) ? 'grab' : 'pointer' }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
       >
         {clip.fit === 'blur' && clip.aspect !== 'asli' && <BlurBg video={el} w={fw} h={fh} />}
@@ -146,8 +188,37 @@ export default function Preview({ clip }: { clip: Clip }) {
           playsInline
           preload="auto"
           className="absolute inset-0 h-full w-full"
-          style={{ objectFit: cover ? 'cover' : 'contain', objectPosition: `${clip.posX * 100}% ${clip.posY * 100}%`, filter: css }}
+          style={{
+            objectFit: cover ? 'cover' : 'contain', objectPosition: `${pos.px * 100}% ${pos.py * 100}%`, filter: css,
+            transform: zoom !== 1 ? `scale(${zoom})` : undefined, transformOrigin: '50% 42%',
+          }}
         />
+
+        {shown.map((w, i) => (
+          <span
+            key={i}
+            className="pointer-events-none absolute whitespace-nowrap"
+            style={{
+              left: w.cx, top: w.cy, transform: 'translate(-50%,-50%)',
+              fontSize: w.em, lineHeight: 1, fontFamily: font.css, fontWeight: font.weight, color: clip.subs.color,
+              textShadow: '0 1px 2px rgba(0,0,0,.55), 0 0 6px rgba(0,0,0,.35)',
+              background: w.hl ? `${ch?.accent ?? clip.subs.hlColor}cc` : undefined,
+              padding: w.hl ? '0.1em 0.14em' : undefined,
+            }}
+          >{w.w}</span>
+        ))}
+
+        {clip.credit && ch && (
+          <span
+            className="pointer-events-none absolute whitespace-nowrap font-extrabold text-white/75"
+            style={{ left: fw * 0.03, top: fh * 0.47, transform: 'translate(-50%,-50%) rotate(-90deg)', fontSize: fw * 0.016, fontFamily: FONT_FILES.geist.css }}
+          >{ch.credit}</span>
+        )}
+        {crossing && (
+          <span className="pointer-events-none absolute left-2 top-2 rounded-pill bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">
+            Klip lompat · bagian {Math.max(1, mappedParts(clip).findIndex((p) => t >= p.s - 0.05 && t < p.e) + 1)}/{mappedParts(clip).length}
+          </span>
+        )}
 
         {clip.overlays.map((o) =>
           rel >= o.s && rel < o.e && o.text.trim() ? (
@@ -171,7 +242,7 @@ export default function Preview({ clip }: { clip: Clip }) {
             <span
               className="leading-tight"
               style={{
-                fontSize: subFs, fontFamily: font.css, fontWeight: clip.subs.font === 'poppins' ? 700 : clip.subs.font === 'bebas' ? 400 : 800,
+                fontSize: subFs, fontFamily: font.css, fontWeight: font.weight,
                 color: clip.subs.color,
                 WebkitTextStroke: clip.subs.style === 'kotak' || clip.subs.style === 'minimal' ? undefined : `${subFs * (clip.subs.style === 'garis' ? 0.2 : 0.12)}px #000`,
                 paintOrder: 'stroke fill',
@@ -183,9 +254,9 @@ export default function Preview({ clip }: { clip: Clip }) {
             >
               {clip.subs.style === 'karaoke' && line.words?.length
                 ? line.words.map((w, i) => (
-                    <span key={i} style={{ color: t >= w.s ? clip.subs.hlColor : clip.subs.color }}>{w.w}{' '}</span>
+                    <span key={i} style={{ color: t >= w.s ? clip.subs.hlColor : clip.subs.color }}>{clip.subs.uppercase ? w.w.toLocaleUpperCase('id-ID') : w.w}{' '}</span>
                   ))
-                : line.text}
+                : clip.subs.uppercase ? line.text.toLocaleUpperCase('id-ID') : line.text}
             </span>
           </div>
         )}
@@ -197,7 +268,7 @@ export default function Preview({ clip }: { clip: Clip }) {
           />
         )}
 
-        {cover && hint && (overflowX > 1 || overflowY > 1) && (
+        {cover && hint && clip.fit !== 'fokus' && (overflowX > 1 || overflowY > 1) && (
           <div className="pointer-events-none absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-pill bg-black/65 px-3 py-1 text-xs font-bold text-white">
             <Move size={13} /> Geser untuk mengatur bingkai
           </div>

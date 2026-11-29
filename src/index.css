@@ -1,4 +1,6 @@
 @import '@fontsource-variable/nunito';
+@font-face { font-family: 'ClipGeist'; src: url('/fonts/Geist_800ExtraBold.ttf') format('truetype'); font-weight: 800; font-display: swap; }
+@font-face { font-family: 'ClipFunnel'; src: url('/fonts/FunnelDisplay_600SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
 @font-face { font-family: 'ClipMontserrat'; src: url('/fonts/Montserrat_800ExtraBold.ttf') format('truetype'); font-weight: 800; font-display: swap; }
 @font-face { font-family: 'ClipPoppins'; src: url('/fonts/Poppins_700Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'ClipBebas'; src: url('/fonts/BebasNeue_400Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }

@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Aspect, AnalysisOptions, Clip, ContentStyle, Fit, Project } from './types';
+import type { Aspect, AnalysisOptions, ChannelId, Clip, ClipKind, ContentStyle, Fit, Project } from './types';
 import { analyzeVideo, STEP_LABELS, type StepId, type StepState } from './lib/analyze';
-import { makeClip } from './lib/clipDefaults';
+import { makeClip, migrateClip } from './lib/clipDefaults';
+import { analyzeFraming, framingFresh } from './lib/framing';
 import { coverOf, pickCandidates } from './lib/cover';
 import { regenSubs } from './lib/subtitles';
 import { exportOne, zipResults, type ExportResult } from './lib/exporter';
@@ -29,6 +30,9 @@ export interface Settings {
     maxClips: number;
     contentStyle: ContentStyle;
     language: string;
+    kinds?: ClipKind[];
+    allowJump?: boolean;
+    channel?: ChannelId | null;
   };
 }
 
@@ -48,7 +52,7 @@ export const useSettings = create<SettingsStore>()(
       transcribeModel: 'whisper-1',
       theme: prefersDark ? 'gelap' : 'terang',
       saveCopy: true,
-      defaults: { aspect: '9:16', fit: 'blur', targetDur: 45, maxClips: 8, contentStyle: 'podcast', language: 'id' },
+      defaults: { aspect: '9:16', fit: 'fokus', targetDur: 45, maxClips: 8, contentStyle: 'podcast', language: 'id', kinds: ['penting', 'humor', 'quote'], allowJump: true, channel: 'tekno' },
       set: (patch) => set(patch),
       setDefaults: (patch) => set((s) => ({ defaults: { ...s.defaults, ...patch } })),
     }),
@@ -119,6 +123,7 @@ interface AppState {
   exporting: boolean;
   ffStatus: string;
   coverBusy: { done: number; total: number } | null;
+  framingBusy: { id: string; ratio: number } | null;
 
   go: (v: View) => void;
   pickFile: (f: File) => Promise<void>;
@@ -144,6 +149,7 @@ interface AppState {
   setFfStatus: (s: string) => void;
   autoCovers: () => Promise<void>;
   applyStyleToAll: (fromId: string) => void;
+  ensureFraming: (clipId: string, force?: boolean, onProgress?: (r: number) => void) => Promise<void>;
 }
 
 export function readVideoMeta(file: File): Promise<{ duration: number; w: number; h: number }> {
@@ -201,6 +207,7 @@ export const useApp = create<AppState>((set, get) => ({
   exporting: false,
   ffStatus: '',
   coverBusy: null,
+  framingBusy: null,
 
   go: (view) => set({ view }),
   setFfStatus: (ffStatus) => set({ ffStatus }),
@@ -273,7 +280,8 @@ export const useApp = create<AppState>((set, get) => ({
     set({ view: 'beranda', analyzeError: null });
   },
 
-  openProject: async (p) => {
+  openProject: async (p0) => {
+    const p: Project = { ...p0, clips: p0.clips.map(migrateClip) };
     set({ jobs: [] });
     const file = await getFile(p.id);
     if (file) {
@@ -357,7 +365,7 @@ export const useApp = create<AppState>((set, get) => ({
     const c = project?.clips.find((x) => x.id === id);
     if (!project || !c) return;
     if (t - c.start < 1 || c.end - t < 1) { toast('Taruh playhead minimal 1 detik dari ujung klip untuk membagi.', 'info'); return; }
-    const a: Clip = { ...c, end: t, title: c.title + ' (1)' };
+    const a: Clip = { ...c, end: t, extra: [], title: c.title + ' (1)' };
     const b: Clip = { ...structuredClone(c), id: uid(), start: t, title: c.title + ' (2)' };
     const idx = project.clips.findIndex((x) => x.id === id);
     const clips = [...project.clips];
@@ -414,9 +422,17 @@ export const useApp = create<AppState>((set, get) => ({
       patch(job.id, { status: 'jalan', progress: 0 });
       try {
         const index = get().project!.clips.findIndex((c) => c.id === clip.id);
+        // fokus narasumber butuh hasil analisis wajah dulu
+        let fr = 0;
+        if (clip.fit === 'fokus' && opts.mode === 'render' && !framingFresh(clip)) {
+          fr = 0.3;
+          await get().ensureFraming(clip.id, false, (r) => patch(job.id, { progress: r * fr }));
+          if (ctl.signal.aborted) throw new Error('Dibatalkan');
+        }
+        const ready = get().project?.clips.find((c) => c.id === job.clipId) ?? clip;
         const result = await exportOne({
-          file, clip, srcW: video.w, srcH: video.h, opts, index,
-          onProgress: (r) => patch(job.id, { progress: r }),
+          file, clip: ready, srcW: video.w, srcH: video.h, opts, index,
+          onProgress: (r) => patch(job.id, { progress: fr + r * (1 - fr) }),
           signal: ctl.signal,
         });
         patch(job.id, { status: 'selesai', progress: 1, result });
@@ -486,7 +502,7 @@ export const useApp = create<AppState>((set, get) => ({
     const sc = coverOf(src);
     const clips = project.clips.map((c) => {
       if (c.id === fromId) return c;
-      let subs = { ...c.subs, style: src.subs.style, font: src.subs.font, size: src.subs.size, color: src.subs.color, hlColor: src.subs.hlColor, position: src.subs.position };
+      let subs = { ...c.subs, style: src.subs.style, font: src.subs.font, size: src.subs.size, color: src.subs.color, hlColor: src.subs.hlColor, position: src.subs.position, uppercase: src.subs.uppercase, placement: src.subs.placement };
       if (project.transcript && !c.subs.edited && c.subs.maxWords !== src.subs.maxWords) {
         subs = regenSubs(project.transcript, { ...c, subs: { ...subs, maxWords: src.subs.maxWords } });
       }
@@ -498,10 +514,36 @@ export const useApp = create<AppState>((set, get) => ({
         fadeIn: src.fadeIn, fadeOut: src.fadeOut, normalize: src.normalize,
         subs,
         watermark: structuredClone(src.watermark),
+        zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit,
         cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize },
       };
     });
     set({ project: { ...project, clips } });
     toast(`Gaya dari klip ini sudah diterapkan ke ${clips.length - 1} klip lain.`, 'ok');
+  },
+
+  /** Analisis wajah & narasumber yang bicara untuk mode "Fokus narasumber". */
+  ensureFraming: async (clipId, force = false, onProgress) => {
+    const { file } = get();
+    const clip = get().project?.clips.find((c) => c.id === clipId);
+    if (!file || !clip) return;
+    if (!force && framingFresh(clip)) return;
+    while (get().framingBusy) {
+      // tunggu analisis lain selesai (satu per satu supaya tidak berebut pemutar video)
+      await new Promise((r) => setTimeout(r, 300));
+      const again = get().project?.clips.find((c) => c.id === clipId);
+      if (!again) return;
+      if (!force && framingFresh(again)) return;
+    }
+    set({ framingBusy: { id: clipId, ratio: 0 } });
+    try {
+      const cur = get().project!.clips.find((c) => c.id === clipId)!;
+      const framing = await analyzeFraming(file, cur, (r) => { set({ framingBusy: { id: clipId, ratio: r } }); onProgress?.(r); });
+      const p = get().project;
+      if (p) set({ project: { ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, framing } : c)) } });
+      if (framing.status === 'failed') toast('Deteksi wajah gagal di browser ini. Bingkai memakai posisi manual.', 'error');
+    } finally {
+      set({ framingBusy: null });
+    }
   },
 }));

@@ -1,5 +1,6 @@
 import type { Clip, Transcript } from '../types';
 import { chatJson } from './openai';
+import { partsOf } from './segments';
 
 const SCHEMA = {
   name: 'teks_klip',
@@ -17,7 +18,7 @@ const SCHEMA = {
 };
 
 export function clipText(tr: Transcript, clip: Clip): string {
-  return tr.segments.filter((s) => s.e > clip.start && s.s < clip.end).map((s) => s.text).join(' ');
+  return partsOf(clip).map((p) => tr.segments.filter((s) => s.e > p.s && s.s < p.e).map((s) => s.text).join(' ')).join(' … ');
 }
 
 export async function rewriteMeta(key: string, model: string, tr: Transcript, clip: Clip, lang: string) {

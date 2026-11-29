@@ -26,6 +26,8 @@ export function makeClip(
     scoreEnergy: 0,
     start,
     end,
+    extra: [],
+    category: null,
     aspect: d.aspect,
     fit: d.fit,
     posX: 0.5,
@@ -42,13 +44,15 @@ export function makeClip(
     saturation: 1,
     subs: {
       enabled: false,
-      style: 'karaoke',
-      font: 'montserrat',
+      style: 'dinamis',
+      font: 'geist',
       size: 6.2,
       color: '#FFFFFF',
-      hlColor: '#FFD60A',
+      hlColor: '#9CACBC',
       position: 'bawah',
-      maxWords: 4,
+      maxWords: 3,
+      uppercase: true,
+      placement: 'auto',
       lines: [],
       genStart: start,
       genEnd: end,
@@ -57,6 +61,27 @@ export function makeClip(
     overlays: [],
     watermark: { enabled: false, source: 'kumparan-putih', corner: 'ka', size: 18, opacity: 0.9 },
     cover: { ...DEFAULT_COVER },
+    framing: { status: 'none', keys: [], sig: '' },
+    zoom: 'halus',
+    channel: null,
+    endtag: false,
+    credit: false,
     ...extra,
+  };
+}
+
+/** Lengkapi klip dari proyek versi lama dengan nilai bawaan fitur baru (tanpa mengubah tampilannya). */
+export function migrateClip(c: Clip): Clip {
+  const x = c as Partial<Clip> & Clip;
+  return {
+    ...x,
+    extra: x.extra ?? [],
+    category: x.category ?? null,
+    framing: x.framing ?? { status: 'none', keys: [], sig: '' },
+    zoom: x.zoom ?? 'mati',
+    channel: x.channel ?? null,
+    endtag: x.endtag ?? false,
+    credit: x.credit ?? false,
+    subs: { ...x.subs, uppercase: x.subs.uppercase ?? false, placement: x.subs.placement ?? 'auto' },
   };
 }

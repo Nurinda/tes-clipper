@@ -17,6 +17,9 @@ import { Seg } from '../components/ui';
 import { fmtDur, fmtTime } from '../lib/utils';
 import { seek, togglePlay } from '../lib/player';
 import { meanEnergy } from '../lib/audio';
+import { framingFresh, framingSig } from '../lib/framing';
+import { outDuration, partsOf, srcToOut } from '../lib/segments';
+import { KIND_SHORT } from '../lib/channels';
 
 type Tab = 'info' | 'sampul' | 'bingkai' | 'subtitle' | 'teks' | 'audio' | 'transkrip' | 'ekspor';
 const TABS: { id: Tab; label: string; icon: typeof Info }[] = [
@@ -61,6 +64,18 @@ export default function ProjectPage() {
   const [zoom, setZoom] = useState<Zoom>(30);
   const pickRef = useRef<HTMLInputElement>(null);
   const clip = project?.clips.find((c) => c.id === selectedId) ?? null;
+  const file = useApp((s) => s.file);
+  const ensureFraming = useApp((s) => s.ensureFraming);
+
+  // fokus narasumber: analisis wajah otomatis di latar belakang (ditunda sebentar setelah klip diubah)
+  const sig = clip ? framingSig(clip) : '';
+  useEffect(() => {
+    if (!clip || clip.fit !== 'fokus' || !file || framingFresh(clip)) return;
+    const id = clip.id;
+    const tm = setTimeout(() => { ensureFraming(id).catch(() => undefined); }, 900);
+    return () => clearTimeout(tm);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip?.id, clip?.fit, sig, file]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -140,7 +155,10 @@ export default function ProjectPage() {
                       </span>
                       <span className="min-w-0">
                         <span className="line-clamp-2 text-sm font-bold leading-snug">{c.title || `Klip ${i + 1}`}</span>
-                        <span className="mt-0.5 block text-xs tabular-nums text-mute">{fmtTime(c.start)} – {fmtTime(c.end)} · {fmtDur(c.end - c.start)}</span>
+                        <span className="mt-0.5 block text-xs tabular-nums text-mute">
+                          {fmtTime(c.start)} – {fmtTime(c.end)}{partsOf(c).length > 1 ? ` +${partsOf(c).length - 1} bagian` : ''} · {fmtDur(outDuration(c))}
+                        </span>
+                        {c.category && <span className="mt-1 inline-block rounded-pill bg-raised px-2 py-0.5 text-[10px] font-extrabold text-primary">{KIND_SHORT[c.category]}</span>}
                       </span>
                     </button>
                     <span className="flex shrink-0 flex-col">
@@ -181,7 +199,7 @@ export default function ProjectPage() {
                 <button className="icon-btn" onClick={() => seek(t - 1)} aria-label="Mundur 1 detik"><SkipBack size={17} /></button>
                 <button className="icon-btn" onClick={() => seek(t + 1)} aria-label="Maju 1 detik"><SkipForward size={17} /></button>
                 <span className="mx-1 text-sm font-bold tabular-nums">
-                  {fmtTime(Math.max(0, t - clip.start), true)} <span className="text-mute">/ {fmtTime(clip.end - clip.start, true)}</span>
+                  {fmtTime(srcToOut(clip, t) ?? 0, true)} <span className="text-mute">/ {fmtTime(outDuration(clip), true)}</span>
                 </span>
                 <span className="mx-1 hidden h-5 w-px bg-line sm:block" />
                 <button className="btn btn-soft btn-sm" onClick={() => updateClip(clip.id, { start: Math.min(t, clip.end - 1) })} title="Mulai dari playhead (I)">Mulai di sini</button>

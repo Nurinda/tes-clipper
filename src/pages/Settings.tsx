@@ -63,7 +63,7 @@ export default function Settings() {
             <Seg<Aspect> value={s.defaults.aspect} onChange={(v) => s.setDefaults({ aspect: v })} options={(['9:16', '1:1', '4:5', '16:9', 'asli'] as Aspect[]).map((v) => ({ v, label: v === 'asli' ? 'Asli' : v }))} />
           </Field>
           <Field label="Cara mengisi bingkai">
-            <Seg<Fit> value={s.defaults.fit} onChange={(v) => s.setDefaults({ fit: v })} options={[{ v: 'blur', label: 'Latar blur' }, { v: 'crop', label: 'Potong' }, { v: 'fit', label: 'Bar hitam' }]} />
+            <Seg<Fit> value={s.defaults.fit} onChange={(v) => s.setDefaults({ fit: v })} options={[{ v: 'fokus', label: 'Fokus narasumber' }, { v: 'blur', label: 'Latar blur' }, { v: 'crop', label: 'Potong' }, { v: 'fit', label: 'Bar hitam' }]} />
           </Field>
           <Slider label="Durasi klip" value={s.defaults.targetDur} min={10} max={180} step={5} onChange={(v) => s.setDefaults({ targetDur: v })} format={(v) => `${v} dtk`} />
           <Slider label="Jumlah klip maksimal" value={s.defaults.maxClips} min={1} max={20} onChange={(v) => s.setDefaults({ maxClips: v })} />

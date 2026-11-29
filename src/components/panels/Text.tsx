@@ -1,14 +1,22 @@
 import { useRef } from 'react';
 import { Plus, RefreshCw, Trash2, Type, Upload } from 'lucide-react';
-import type { Clip, Corner, FontKey, SubLine, SubPosition, SubStyleName, TextOverlay } from '../../types';
+import type { ChannelId, Clip, Corner, FontKey, Placement, SubLine, SubPosition, SubStyleName, TextOverlay } from '../../types';
+import { CHANNEL_LIST, channelPatch } from '../../lib/channels';
 import { toast, useApp, usePlayhead } from '../../store';
 import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
 import { FONT_FILES, regenSubs, updateLineText } from '../../lib/subtitles';
 import { fmtTime, uid } from '../../lib/utils';
 import { seek } from '../../lib/player';
+import { partsOf } from '../../lib/segments';
 
 const STYLES: { v: SubStyleName; label: string }[] = [
-  { v: 'karaoke', label: 'Karaoke' }, { v: 'kotak', label: 'Kotak' }, { v: 'garis', label: 'Garis tebal' }, { v: 'minimal', label: 'Minimal' },
+  { v: 'dinamis', label: 'Dinamis' }, { v: 'caption', label: 'Caption' }, { v: 'karaoke', label: 'Karaoke' },
+  { v: 'kotak', label: 'Kotak' }, { v: 'garis', label: 'Garis' }, { v: 'minimal', label: 'Minimal' },
+];
+
+const PLACES: { v: Placement; label: string }[] = [
+  { v: 'auto', label: 'Otomatis' }, { v: 'kiri', label: 'Kiri' }, { v: 'kanan', label: 'Kanan' },
+  { v: 'atas', label: 'Atas' }, { v: 'tengah', label: 'Tengah' }, { v: 'bawah', label: 'Bawah' },
 ];
 
 export function SubtitlePanel({ clip }: { clip: Clip }) {
@@ -18,14 +26,14 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
   const set = (p: Partial<typeof subs>) => updateClip(clip.id, { subs: { ...subs, ...p } });
 
   const regen = () => updateClip(clip.id, { subs: { ...regenSubs(tr, clip), enabled: true } });
-  const outOfRange = subs.lines.length > 0 && (clip.start < subs.genStart - 0.05 || clip.end > subs.genEnd + 0.05);
+  const outOfRange = subs.lines.length > 0 && (clip.start < subs.genStart - 0.05 || clip.end > subs.genEnd + 0.05 || partsOf(clip).slice(1).some((p) => !subs.lines.some((l) => l.e > p.s && l.s < p.e)));
 
   const changeMax = (v: number) => {
     if (tr && !subs.edited) updateClip(clip.id, { subs: { ...regenSubs(tr, { ...clip, subs: { ...subs, maxWords: v } }), maxWords: v } });
     else set({ maxWords: v });
   };
 
-  const visible = subs.lines.filter((l) => l.e > clip.start && l.s < clip.end);
+  const visible = subs.lines.filter((l) => partsOf(clip).some((p) => l.e > p.s && l.s < p.e));
 
   const editLine = (l: SubLine, text: string) =>
     set({ lines: subs.lines.map((x) => (x.id === l.id ? updateLineText(x, text) : x)), edited: true });
@@ -56,12 +64,37 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
       </Section>
 
       <Section title="Tampilan">
-        <Field label="Gaya"><Seg<SubStyleName> value={subs.style} options={STYLES} onChange={(v) => set({ style: v })} /></Field>
+        <Field label="Gaya">
+          <div className="grid grid-cols-3 gap-1.5">
+            {STYLES.map((o) => (
+              <button key={o.v} className={`btn btn-sm ${subs.style === o.v ? 'btn-primary' : 'btn-soft'}`} aria-pressed={subs.style === o.v} onClick={() => set({ style: o.v })}>{o.label}</button>
+            ))}
+          </div>
+        </Field>
+        {subs.style === 'dinamis' && (
+          <p className="text-xs text-mute">Kata muncul satu per satu mengikuti ucapan. Ukuran huruf menyesuaikan panjang kalimat: kalimat pendek tampil besar, kalimat panjang dipecah jadi beberapa baris.</p>
+        )}
+        {subs.style === 'caption' && (
+          <p className="text-xs text-mute">Subtitle kecil di sepertiga bawah dengan satu kata kunci disorot kotak.</p>
+        )}
+        <Toggle checked={subs.uppercase} onChange={(v) => set({ uppercase: v })} label="Huruf kapital semua" />
         <Field label="Huruf">
           <Seg<FontKey> value={subs.font} onChange={(v) => set({ font: v })} options={(Object.keys(FONT_FILES) as FontKey[]).map((k) => ({ v: k, label: FONT_FILES[k].label }))} />
         </Field>
-        <Field label="Posisi"><Seg<SubPosition> value={subs.position} onChange={(v) => set({ position: v })} options={[{ v: 'atas', label: 'Atas' }, { v: 'tengah', label: 'Tengah' }, { v: 'bawah', label: 'Bawah' }]} /></Field>
-        <Slider label="Ukuran huruf" value={subs.size} min={3} max={11} step={0.1} onChange={(v) => set({ size: v })} format={(v) => v.toFixed(1)} />
+        {subs.style === 'dinamis' || subs.style === 'caption' ? (
+          <Field label="Posisi" hint={subs.placement === 'auto' ? 'Otomatis: ditaruh di ruang kosong di samping narasumber dan berpindah-pindah tiap kalimat. Bisa diatur per baris di bawah.' : undefined}>
+            <select className="field" value={subs.placement} onChange={(e) => set({ placement: e.target.value as Placement })}>
+              {PLACES.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}
+            </select>
+          </Field>
+        ) : (
+          <Field label="Posisi"><Seg<SubPosition> value={subs.position} onChange={(v) => set({ position: v })} options={[{ v: 'atas', label: 'Atas' }, { v: 'tengah', label: 'Tengah' }, { v: 'bawah', label: 'Bawah' }]} /></Field>
+        )}
+        <Slider
+          label={subs.style === 'dinamis' ? 'Ukuran huruf dasar' : 'Ukuran huruf'} value={subs.size} min={3} max={11} step={0.1}
+          onChange={(v) => set({ size: v })} format={(v) => v.toFixed(1)}
+          hint={subs.style === 'dinamis' ? 'Ukuran tiap baris tetap disesuaikan otomatis dengan panjang kalimat.' : undefined}
+        />
         <div className="grid grid-cols-2 gap-3">
           <ColorInput label="Warna teks" value={subs.color} onChange={(v) => set({ color: v })} swatches={['#FFFFFF', '#FFD60A', '#00E5E3']} />
           {subs.style === 'karaoke' && <ColorInput label="Warna sorotan" value={subs.hlColor} onChange={(v) => set({ hlColor: v })} swatches={['#FFD60A', '#00E5E3', '#FF3B6B']} />}
@@ -88,7 +121,18 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
             <li key={l.id} className="rounded-2xl border border-line p-2">
               <div className="mb-1 flex items-center justify-between">
                 <button className="text-xs font-bold tabular-nums text-primary hover:underline" onClick={() => seek(l.s)}>{fmtTime(l.s, true)}</button>
-                <button className="icon-btn !h-6 !w-6" aria-label="Hapus baris" onClick={() => delLine(l)}><Trash2 size={13} /></button>
+                <span className="flex items-center gap-1">
+                  {(subs.style === 'dinamis' || subs.style === 'caption') && (
+                    <select
+                      className="rounded-lg border border-line bg-bg px-1 py-0.5 text-[11px] font-bold text-mute" aria-label="Posisi baris ini"
+                      value={l.place ?? 'auto'}
+                      onChange={(e) => set({ lines: subs.lines.map((x) => (x.id === l.id ? { ...x, place: e.target.value as Placement } : x)) })}
+                    >
+                      {PLACES.map((p) => <option key={p.v} value={p.v}>{p.v === 'auto' ? 'Ikut umum' : p.label}</option>)}
+                    </select>
+                  )}
+                  <button className="icon-btn !h-6 !w-6" aria-label="Hapus baris" onClick={() => delLine(l)}><Trash2 size={13} /></button>
+                </span>
               </div>
               <textarea
                 className="field !rounded-xl !py-1.5" rows={2} value={l.text}
@@ -136,8 +180,27 @@ export function TextPanel({ clip }: { clip: Clip }) {
   const wm = clip.watermark;
   const setWm = (p: Partial<typeof wm>) => set({ watermark: { ...wm, ...p } });
 
+  const chooseChannel = (id: ChannelId | null) => set(channelPatch(clip, id));
+
   return (
     <div>
+      <Section title="Branding channel">
+        <Field label="Channel">
+          <select className="field" value={clip.channel ?? ''} onChange={(e) => chooseChannel((e.target.value || null) as ChannelId | null)}>
+            <option value="">Tanpa channel</option>
+            {CHANNEL_LIST.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Field>
+        {clip.channel && (
+          <div className="space-y-2">
+            <Toggle checked={wm.enabled && wm.source === 'channel'} onChange={(v) => setWm(v ? { enabled: true, source: 'channel' } : { enabled: false })} label="Logo channel di sudut" />
+            <Toggle checked={clip.credit} onChange={(v) => set({ credit: v })} label="Kredit aset tegak di kiri" />
+            <Toggle checked={clip.endtag} onChange={(v) => set({ endtag: v })} label="Endtag di akhir video" hint="Endtag resmi channel masuk dengan transisi di detik terakhir klip. Hanya terlihat di hasil ekspor." />
+          </div>
+        )}
+        <p className="text-xs text-mute">Memilih channel juga mengatur subtitle (putih, per kata), fokus narasumber, dan zoom halus sesuai guideline.</p>
+      </Section>
+
       <Section
         title="Teks di layar"
         aside={<button className="btn btn-soft btn-sm" onClick={() => addOv('Tulis teks di sini')}><Plus size={14} /> Tambah</button>}
@@ -181,6 +244,7 @@ export function TextPanel({ clip }: { clip: Clip }) {
           <div className="space-y-3">
             <Field label="Logo">
               <Seg<typeof wm.source> value={wm.source} onChange={(v) => setWm({ source: v })} options={[
+                ...(clip.channel ? [{ v: 'channel' as const, label: 'Channel' }] : []),
                 { v: 'kumparan-putih', label: 'kumparan putih' }, { v: 'kumparan', label: 'kumparan' }, { v: 'custom', label: 'Unggahan' },
               ]} />
             </Field>

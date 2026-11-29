@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileVideo, Film, Trash2, UploadCloud, X } from 'lucide-react';
 import { useApp, useSettings } from '../store';
-import type { AnalysisOptions, ContentStyle, Project } from '../types';
+import type { AnalysisOptions, ChannelId, ClipKind, ContentStyle, Project } from '../types';
+import { CHANNEL_LIST, KIND_LABEL } from '../lib/channels';
 import { deleteProject, listProjects } from '../lib/storage';
 import { fmtBytes, fmtDur } from '../lib/utils';
-import { Field, Seg, Slider } from '../components/ui';
+import { Field, Seg, Slider, Toggle } from '../components/ui';
 
 export const LANGS: [string, string][] = [
   ['id', 'Indonesia'], ['en', 'Inggris'], ['jw', 'Jawa'], ['su', 'Sunda'], ['ms', 'Melayu'], ['ar', 'Arab'], ['zh', 'Mandarin'],
@@ -23,9 +24,18 @@ function SetupPanel() {
   const go = useApp((s) => s.go);
   const [opts, setOpts] = useState<AnalysisOptions>({
     targetDur: d.targetDur, maxClips: d.maxClips, contentStyle: d.contentStyle, language: d.language, useAi: !!apiKey,
+    kinds: d.kinds?.length ? d.kinds : ['penting', 'humor', 'quote'],
+    allowJump: d.allowJump ?? true,
+    channel: d.channel === undefined ? 'tekno' : d.channel,
   });
+  const setDefaults = useSettings((x) => x.setDefaults);
   if (!pending) return null;
   const set = (p: Partial<AnalysisOptions>) => setOpts((o) => ({ ...o, ...p }));
+  const toggleKind = (k: ClipKind) => set({ kinds: opts.kinds.includes(k) ? opts.kinds.filter((x) => x !== k) : [...opts.kinds, k] });
+  const start = () => {
+    setDefaults({ kinds: opts.kinds, allowJump: opts.allowJump, channel: opts.channel });
+    startAnalysis({ ...opts, kinds: opts.kinds.length ? opts.kinds : ['penting'] });
+  };
   const minutes = pending.duration / 60;
   const cost = minutes * 0.006;
 
@@ -56,6 +66,37 @@ function SetupPanel() {
           <p className="rounded-2xl bg-raised px-3 py-2 text-sm text-mute">
             Klip dipilih dari bagian yang suaranya paling hidup. Tidak ada transkrip, jadi subtitle otomatis dan judul dari AI tidak tersedia.
           </p>
+        )}
+
+        <Field label="Channel">
+          <select className="field" value={opts.channel ?? ''} onChange={(e) => set({ channel: (e.target.value || null) as ChannelId | null })}>
+            {CHANNEL_LIST.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            <option value="">Tanpa channel</option>
+          </select>
+        </Field>
+        <p className="-mt-3 text-xs text-mute">Logo, endtag, kredit aset, dan gaya subtitle mengikuti guideline channel.</p>
+
+        {opts.useAi && (
+          <div>
+            <span className="lbl">Mau ngeklip momen yang seperti apa?</span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Jenis momen">
+              {(Object.keys(KIND_LABEL) as ClipKind[]).map((k) => (
+                <button
+                  key={k} type="button" aria-pressed={opts.kinds.includes(k)} onClick={() => toggleKind(k)}
+                  className={`btn btn-sm ${opts.kinds.includes(k) ? 'btn-primary' : 'btn-soft'}`}
+                >{KIND_LABEL[k]}</button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-mute">Boleh pilih lebih dari satu. Tiap klip diberi label jenisnya, misalnya “Receh” untuk momen lucu.</p>
+          </div>
+        )}
+
+        {opts.useAi && (
+          <Toggle
+            checked={opts.allowJump} onChange={(v) => set({ allowJump: v })}
+            label="Boleh gabung bagian yang berjauhan jadi satu klip"
+            hint="Misalnya 29:15–29:30 disambung dengan 35:10–35:25 kalau isinya satu cerita."
+          />
         )}
 
         <div>
@@ -92,7 +133,7 @@ function SetupPanel() {
 
         <div className="flex justify-end gap-2">
           <button className="btn btn-ghost" onClick={clearPending}>Ganti video</button>
-          <button className="btn btn-primary" disabled={opts.useAi && !apiKey} onClick={() => startAnalysis(opts)}>Mulai analisis</button>
+          <button className="btn btn-primary" disabled={opts.useAi && !apiKey} onClick={start}>Mulai analisis</button>
         </div>
       </div>
     </div>

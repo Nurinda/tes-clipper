@@ -3,6 +3,7 @@ import type { Clip, Project } from '../types';
 import { useApp, usePlayhead, useSettings } from '../store';
 import { seek } from '../lib/player';
 import { clamp, fmtTime } from '../lib/utils';
+import { partsOf } from '../lib/segments';
 
 export type Zoom = 10 | 30 | 90 | 0;
 const H = 92;
@@ -67,10 +68,13 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
 
     // jalur klip lain
     for (const k of project.clips) {
-      if (k.end < a || k.start > b) continue;
-      ctx.fillStyle = k.id === clip.id ? 'rgba(0,178,177,.9)' : 'rgba(0,178,177,.28)';
-      ctx.fillRect(x(k.start), 0, Math.max(2, x(k.end) - x(k.start)), LANE - 3);
+      for (const p of partsOf(k)) {
+        if (p.e < a || p.s > b) continue;
+        ctx.fillStyle = k.id === clip.id ? 'rgba(0,178,177,.9)' : 'rgba(0,178,177,.28)';
+        ctx.fillRect(x(p.s), 0, Math.max(2, x(p.e) - x(p.s)), LANE - 3);
+      }
     }
+    const myParts = partsOf(clip);
 
     // gelombang
     const e = project.energy;
@@ -85,7 +89,7 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
         const i0 = Math.floor(t0 / e.step), i1 = Math.max(i0 + 1, Math.ceil(t1 / e.step));
         for (let j = i0; j < i1; j++) v = Math.max(v, e.rms[j] ?? 0);
       }
-      const inside = t1 > clip.start && t0 < clip.end;
+      const inside = myParts.some((p) => t1 > p.s && t0 < p.e);
       ctx.fillStyle = inside ? '#00B2B1' : line;
       const hh = Math.max(1.5, v * maxH);
       ctx.fillRect(i * 3, mid - hh, 2, hh * 2);
@@ -102,7 +106,7 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
       if (px > 4 && px < w - 30) ctx.fillText(fmtTime(s), px + 3, H - 1);
     }
     // eslint-disable-next-line
-  }, [w, a, b, clip.start, clip.end, clip.id, project.clips, project.energy, theme]);
+  }, [w, a, b, clip.start, clip.end, clip.extra, clip.id, project.clips, project.energy, theme]);
 
   const scrub = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
@@ -173,7 +177,7 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
   const onLaneClick = (e: React.MouseEvent) => {
     const r = box.current!.getBoundingClientRect();
     const tt = tAt(e.clientX - r.left);
-    const hit = project.clips.find((k) => tt >= k.start && tt <= k.end);
+    const hit = project.clips.find((k) => partsOf(k).some((p) => tt >= p.s && tt <= p.e));
     if (hit) select(hit.id);
   };
 

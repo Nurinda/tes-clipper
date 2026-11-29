@@ -5,6 +5,7 @@ import { findHighlightsAi, findHighlightsOffline } from './highlight';
 import { transcribeChunk } from './openai';
 import type { ClipDefaults } from './clipDefaults';
 import { uid } from './utils';
+import { channelPatch } from './channels';
 
 export type StepId = 'audio' | 'energy' | 'transcribe' | 'highlight';
 export interface StepState { id: StepId; label: string; ratio: number; detail?: string; status: 'wait' | 'run' | 'done' | 'skip' }
@@ -92,6 +93,7 @@ export async function analyzeVideo(a: Args): Promise<Project> {
       clips = findHighlightsOffline(energy, a.duration, options, a.defaults);
     }
     a.onStep('highlight', 1);
+    if (options.channel) clips = clips.map((c) => ({ ...c, ...channelPatch(c, options.channel) }));
 
     return {
       id: uid(),

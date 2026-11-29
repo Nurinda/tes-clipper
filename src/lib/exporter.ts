@@ -1,10 +1,13 @@
 import { zipSync } from 'fflate';
 import type { Clip } from '../types';
-import { buildCopyArgs, buildRenderArgs, outputSize, type ExportOptions } from './ffargs';
+import { buildConcatCopyArgs, buildCopyArgs, buildRenderArgs, outputSize, type ExportOptions } from './ffargs';
 import { cancelFFmpeg, ensureDir, exec, runExclusive, safeDelete, withMountedFile } from './ffmpeg';
-import { FONT_FILES, hasAssContent, toAss, toSrt } from './subtitles';
+import { FONT_FILES, assFonts, hasAssContent, isDynamic, toAss, toSrt } from './subtitles';
 import { slug } from './utils';
 import { renderCoverBlob } from './cover';
+import { CHANNELS, asset as chAsset } from './channels';
+import { partsOf } from './segments';
+import { loadSubFonts } from './sublayout';
 
 /** Musik latar disimpan di memori saja (tidak ikut tersimpan di proyek). */
 export const musicFiles = new Map<string, File>();
@@ -15,7 +18,7 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-const asset = (p: string) => `${import.meta.env.BASE_URL}${p}`;
+const asset = chAsset;
 
 export interface RenderArgs {
   file: File;
@@ -37,26 +40,45 @@ export async function renderClip(a: RenderArgs): Promise<Blob> {
         const out = 'hasil.mp4';
         const temp: string[] = [out];
         if (opts.mode === 'cepat') {
-          await exec(ff, buildCopyArgs(clip, inPath, out), a.onProgress);
+          const parts = partsOf(clip);
+          if (parts.length === 1) {
+            await exec(ff, buildCopyArgs(clip, inPath, out), a.onProgress);
+          } else {
+            const ext = (file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '') || 'mp4';
+            const names: string[] = [];
+            for (let i = 0; i < parts.length; i++) {
+              const nm = `bagian${i}.${ext}`;
+              await exec(ff, buildCopyArgs(clip, inPath, nm, parts[i]), (r) => a.onProgress(((i + r) / parts.length) * 0.9));
+              names.push(nm);
+              temp.push(nm);
+            }
+            await ff.writeFile('daftar.txt', names.map((nm) => `file '${nm}'`).join('\n'));
+            temp.push('daftar.txt');
+            await exec(ff, buildConcatCopyArgs('daftar.txt', out));
+          }
         } else {
           const [W, H] = outputSize(clip.aspect, opts.res, a.srcW, a.srcH);
 
           let assPath: string | null = null;
           if (hasAssContent(clip)) {
-            await ff.writeFile('klip.ass', toAss(clip, W, H));
+            if (isDynamic(clip)) await loadSubFonts();
+            await ff.writeFile('klip.ass', toAss(clip, W, H, a.srcW, a.srcH));
             temp.push('klip.ass');
             await ensureDir(ff, '/fonts');
-            const f = FONT_FILES[clip.subs.font];
-            await ff.writeFile(`/fonts/${f.file}`, await fetchBytes(asset(`fonts/${f.file}`)));
+            for (const k of assFonts(clip)) {
+              const f = FONT_FILES[k];
+              await ff.writeFile(`/fonts/${f.file}`, await fetchBytes(asset(`fonts/${f.file}`)));
+            }
             assPath = 'klip.ass';
           }
 
           let wmPath: string | null = null;
           if (clip.watermark.enabled) {
             const wm = clip.watermark;
+            const chLogo = wm.source === 'channel' && clip.channel ? CHANNELS[clip.channel].logo : null;
             const bytes = wm.source === 'custom' && wm.customDataUrl
               ? new Uint8Array(await (await fetch(wm.customDataUrl)).arrayBuffer())
-              : await fetchBytes(asset(wm.source === 'kumparan' ? 'wm-kumparan.png' : 'wm-kumparan-putih.png'));
+              : await fetchBytes(asset(chLogo ?? (wm.source === 'kumparan' ? 'wm-kumparan.png' : 'wm-kumparan-putih.png')));
             await ff.writeFile('logo.png', bytes);
             temp.push('logo.png');
             wmPath = 'logo.png';
@@ -71,9 +93,17 @@ export async function renderClip(a: RenderArgs): Promise<Blob> {
             temp.push(musicPath);
           }
 
+          let endtag: Parameters<typeof buildRenderArgs>[0]['endtag'] = null;
+          if (clip.endtag && clip.channel) {
+            const et = CHANNELS[clip.channel].endtag;
+            await ff.writeFile('endtag.mp4', await fetchBytes(asset(W > H ? et.landscape : et.vertical)));
+            temp.push('endtag.mp4');
+            endtag = { path: 'endtag.mp4', dur: et.dur, lead: et.lead, key: et.key };
+          }
+
           await exec(
             ff,
-            buildRenderArgs({ clip, input: inPath, output: out, W, H, opts, assPath, fontsDir: '/fonts', wmPath, musicPath }),
+            buildRenderArgs({ clip, input: inPath, output: out, W, H, srcW: a.srcW, srcH: a.srcH, opts, assPath, fontsDir: '/fonts', wmPath, musicPath, endtag }),
             a.onProgress,
           );
         }
