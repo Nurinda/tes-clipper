@@ -1,5 +1,5 @@
 import type { Clip, Transcript } from '../types';
-import { chatJson } from './openai';
+import { chatJson, type Cred } from './openai';
 import { partsOf } from './segments';
 
 const SCHEMA = {
@@ -21,12 +21,12 @@ export function clipText(tr: Transcript, clip: Clip): string {
   return partsOf(clip).map((p) => tr.segments.filter((s) => s.e > p.s && s.s < p.e).map((s) => s.text).join(' ')).join(' … ');
 }
 
-export async function rewriteMeta(key: string, model: string, tr: Transcript, clip: Clip, lang: string) {
+export async function rewriteMeta(key: string | Cred, model: string, tr: Transcript, clip: Clip, lang: string, aida = false) {
   const text = clipText(tr, clip);
   if (!text.trim()) throw new Error('Tidak ada ucapan di rentang klip ini.');
   const bahasa = lang === 'auto' ? 'bahasa yang sama dengan transkrip' : lang === 'id' ? 'bahasa Indonesia' : `bahasa dengan kode "${lang}"`;
   const sys = `Kamu editor media daring. Tulis ulang judul, teks pembuka, deskripsi, dan tagar untuk satu klip video pendek, dalam ${bahasa}.
-Tulis seperti manusia: lugas, wajar, tidak lebay, tanpa emoji, tanpa huruf kapital semua. Judul maksimal 70 karakter dan harus sesuai isi klip, hindari kata klise seperti "wajib tonton" atau "viral". Teks pembuka maksimal 12 kata. Deskripsi 1 sampai 2 kalimat. Tagar 3 sampai 5 tanpa tanda #. Jangan mengarang fakta di luar transkrip. Balas hanya JSON.`;
+Tulis seperti manusia: lugas, wajar, tidak lebay, tanpa emoji, tanpa huruf kapital semua. Judul maksimal 70 karakter dan harus sesuai isi klip, hindari kata klise seperti "wajib tonton" atau "viral". ${aida ? 'Teks pembuka adalah judul hook gaya AIDA (menarik perhatian dan bikin penasaran) maksimal 60 karakter, tanpa clickbait palsu.' : 'Teks pembuka maksimal 12 kata.'} Deskripsi 1 sampai 2 kalimat. Tagar 3 sampai 5 tanpa tanda #. Jangan mengarang fakta di luar transkrip. Balas hanya JSON.`;
   const res = await chatJson<{ title: string; hook: string; description: string; hashtags: string[] }>(
     key, model, sys, `Transkrip klip:\n${text}`, SCHEMA,
   );
@@ -44,7 +44,7 @@ const COVER_SCHEMA = {
 };
 
 /** Teks pendek dan kuat untuk gambar sampul (maksimal 6 kata). */
-export async function rewriteCoverText(key: string, model: string, tr: Transcript, clip: Clip, lang: string): Promise<string> {
+export async function rewriteCoverText(key: string | Cred, model: string, tr: Transcript, clip: Clip, lang: string): Promise<string> {
   const text = clipText(tr, clip);
   if (!text.trim()) throw new Error('Tidak ada ucapan di rentang klip ini.');
   const bahasa = lang === 'auto' ? 'bahasa yang sama dengan transkrip' : lang === 'id' ? 'bahasa Indonesia' : `bahasa dengan kode "${lang}"`;

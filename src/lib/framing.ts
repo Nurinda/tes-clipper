@@ -1,5 +1,5 @@
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
-import type { Aspect, Clip, FrameKey, Framing } from '../types';
+import type { Aspect, Clip, FaceBoxes, FrameKey, Framing } from '../types';
 import { ASPECT_RATIO } from '../types';
 import { getFrame } from './cover';
 import { mappedParts, partsOf } from './segments';
@@ -140,7 +140,7 @@ function talkScore(tr: Track, t: number): number {
 }
 
 /** Analisis satu bagian video: kembalikan titik bingkai (waktu sumber). */
-async function analyzePart(file: File, s: number, e: number, onP: (r: number) => void): Promise<FrameKey[]> {
+async function analyzePart(file: File, s: number, e: number, onP: (r: number) => void, boxesOut: FaceBoxes[]): Promise<FrameKey[]> {
   const times: number[] = [];
   for (let t = s + 0.05; t < e - 0.05; t += STEP) times.push(t);
   if (!times.length) times.push((s + e) / 2);
@@ -159,6 +159,8 @@ async function analyzePart(file: File, s: number, e: number, onP: (r: number) =>
     onP((i + 1) / times.length);
   }
   samples.sort((a, b) => a.t - b.t);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  for (const smp of samples) boxesOut.push({ t: r3(smp.t), f: smp.faces.map((f) => [r3(f.x), r3(f.y), r3(f.w), r3(f.h)]) });
 
   // 2. per shot: lacak wajah, pilih yang sedang bicara
   const keys: FrameKey[] = [];
@@ -244,6 +246,8 @@ export function framingSig(c: Clip): string {
 }
 
 export function framingFresh(c: Clip): boolean {
+  // analisis versi lama belum menyimpan kotak wajah: ulangi supaya subtitle bisa menghindari wajah
+  if (c.framing.status === 'done' && !c.framing.boxes) return false;
   return c.framing.status !== 'none' && c.framing.sig === framingSig(c);
 }
 
@@ -253,13 +257,17 @@ export async function analyzeFraming(file: File, c: Clip, onProgress: (r: number
   const total = parts.reduce((a, p) => a + (p.e - p.s), 0);
   let done = 0;
   const keys: FrameKey[] = [];
+  const boxes: FaceBoxes[] = [];
   try {
-    for (const p of parts) {
-      const k = await analyzePart(file, p.s, p.e, (r) => onProgress((done + r * (p.e - p.s)) / total));
-      keys.push(...k);
+    for (const [pi, p] of parts.entries()) {
+      const bx: FaceBoxes[] = [];
+      const k = await analyzePart(file, p.s, p.e, (r) => onProgress((done + r * (p.e - p.s)) / total), bx);
+      // tandai bagian, supaya bagian yang tumpang tindih tidak saling tercampur
+      keys.push(...k.map((x) => ({ ...x, p: pi })));
+      boxes.push(...bx.map((x) => ({ ...x, p: pi })));
       done += p.e - p.s;
     }
-    return { status: 'done', keys, sig: framingSig(c) };
+    return { status: 'done', keys, boxes, sig: framingSig(c) };
   } catch (e) {
     console.warn('Analisis bingkai gagal', e);
     return { status: 'failed', keys: [], sig: framingSig(c) };
@@ -276,7 +284,14 @@ const smooth = (u: number) => u * u * (3 - 2 * u);
 function keysOfPart(c: Clip, i: number): FrameKey[] {
   const p = partsOf(c)[i];
   if (!p) return [];
-  return c.framing.keys.filter((k) => k.t >= p.s - 0.01 && k.t < p.e);
+  return c.framing.keys.filter((k) => (k.p !== undefined ? k.p === i : k.t >= p.s - 0.01 && k.t < p.e));
+}
+
+/** Kotak wajah milik bagian tertentu. */
+function boxesOfPart(c: Clip, i: number): FaceBoxes[] {
+  const p = partsOf(c)[i];
+  if (!p || !c.framing.boxes) return [];
+  return c.framing.boxes.filter((b) => (b.p !== undefined ? b.p === i : b.t >= p.s - 0.05 && b.t <= p.e + 0.05));
 }
 
 /** Pusat wajah pada waktu sumber t. null kalau tidak ada data. */
@@ -339,6 +354,43 @@ export function cropPosAt(c: Clip, t: number, srcW: number, srcH: number): { px:
   const f = faceAt(c, t);
   if (!f) return { px: c.posX, py: c.posY };
   return cropPosFromFace(f.x, f.y, frameRatio(c.aspect, srcW, srcH), srcW, srcH);
+}
+
+export interface Rect { x0: number; y0: number; x1: number; y1: number }
+
+/** Kotak wajah (sudah diperlebar ke rambut dan dagu) di bingkai keluaran (0..1) pada waktu sumber t.
+ *  tau = waktu hasil, untuk memperhitungkan zoom. null kalau tidak ada data wajah. */
+export function faceRectsInFrame(c: Clip, t: number, tau: number, srcW: number, srcH: number): Rect[] | null {
+  if (c.fit !== 'fokus' && c.fit !== 'crop') return null;
+  const bx = c.framing.status === 'done' ? c.framing.boxes : undefined;
+  if (!bx?.length) return null;
+  const pi = partsOf(c).findIndex((p) => t >= p.s - 0.05 && t < p.e + 0.05);
+  let best: FaceBoxes | null = null, bd = 0.7;
+  for (const b of pi >= 0 ? boxesOfPart(c, pi) : bx) {
+    const d = Math.abs(b.t - t);
+    if (d < bd) { bd = d; best = b; }
+  }
+  if (!best) return null;
+  const ar = frameRatio(c.aspect, srcW, srcH);
+  const sr = srcW / srcH;
+  const { px, py } = cropPosAt(c, t, srcW, srcH);
+  const z = zoomAt(c, tau);
+  const out: Rect[] = [];
+  for (const [x, y, w, h] of best.f) {
+    // perlebar: rambut/dahi di atas, dagu & leher di bawah, sedikit ke samping
+    let x0 = x - w * 0.75, x1 = x + w * 0.75, y0 = y - h * 0.95, y1 = y + h * 0.7;
+    if (sr > ar) {
+      const cw = ar / sr, off = px * (1 - cw);
+      x0 = (x0 - off) / cw; x1 = (x1 - off) / cw;
+    } else if (sr < ar) {
+      const ch = sr / ar, off = py * (1 - ch);
+      y0 = (y0 - off) / ch; y1 = (y1 - off) / ch;
+    }
+    if (z !== 1) { x0 = 0.5 + (x0 - 0.5) * z; x1 = 0.5 + (x1 - 0.5) * z; y0 = 0.42 + (y0 - 0.42) * z; y1 = 0.42 + (y1 - 0.42) * z; }
+    if (x1 <= 0 || x0 >= 1 || y1 <= 0 || y0 >= 1) continue;
+    out.push({ x0, y0, x1, y1 });
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,4 +477,109 @@ export function zoomExpr(c: Clip, fps: number): string {
 
 export function needsZoom(c: Clip): boolean {
   return (ZOOM_AMOUNT[c.zoom] ?? 0) > 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Layar terbagi atas-bawah untuk shot dua orang                        */
+/* ------------------------------------------------------------------ */
+
+/** Rentang (waktu sumber) saat dua orang terlihat berdampingan: a = orang kiri (tampil di atas), b = kanan (di bawah). */
+export interface SplitSeg { s: number; e: number; a: [number, number]; b: [number, number]; fh: number; pi?: number }
+
+export function splitSegments(c: Clip): SplitSeg[] {
+  if (!c.split || c.aspect !== '9:16' || c.fit !== 'fokus' || c.framing.status !== 'done' || !c.framing.boxes?.length) return [];
+  const out: SplitSeg[] = [];
+  for (const [pi, p] of partsOf(c).entries()) {
+    const bx = boxesOfPart(c, pi).sort((x, y) => x.t - y.t);
+    const cuts = keysOfPart(c, pi).filter((k) => k.cut && k.t > p.s + 0.05 && k.t < p.e).map((k) => k.t);
+    let run: { t: number; a: number[]; b: number[] }[] = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        let s = Math.max(p.s, run[0].t - STEP / 2);
+        let e = Math.min(p.e, run[run.length - 1].t + STEP / 2);
+        // rapatkan ke titik pergantian kamera terdekat
+        const near = (t: number) => cuts.find((k) => Math.abs(k - t) < 0.45);
+        s = near(s) ?? (s - p.s < 0.4 ? p.s : s);
+        e = near(e) ?? (p.e - e < 0.4 ? p.e : e);
+        if (e - s >= 0.5) {
+          const avg = (k: 'a' | 'b', i: number) => run.reduce((acc, r) => acc + r[k][i], 0) / run.length;
+          out.push({ s, e, a: [avg('a', 0), avg('a', 1)], b: [avg('b', 0), avg('b', 1)], fh: Math.max(avg('a', 3), avg('b', 3)), pi });
+        }
+      }
+      run = [];
+    };
+    let lastT = -1;
+    for (const b of bx) {
+      const faces = b.f.filter((f) => f[2] >= 0.035).sort((x, y) => y[2] - x[2]).slice(0, 2);
+      const two = faces.length === 2 && Math.abs(faces[0][0] - faces[1][0]) >= 0.2 && Math.min(faces[0][2], faces[1][2]) >= Math.max(faces[0][2], faces[1][2]) * 0.45;
+      const crossesCut = run.length && cuts.some((k) => k > run[run.length - 1].t && k <= b.t);
+      if (!two || (lastT >= 0 && b.t - lastT > 0.8) || crossesCut) flush();
+      if (two) {
+        const [l, r] = faces[0][0] < faces[1][0] ? [faces[0], faces[1]] : [faces[1], faces[0]];
+        run.push({ t: b.t, a: l, b: r });
+        lastT = b.t;
+      }
+    }
+    flush();
+  }
+  // shot dua orang yang sangat pendek hanya dipakai kalau menempel ke shot dua orang lain (supaya tidak berkedip)
+  const keep = out.map((g) => g.e - g.s >= 1.2);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < out.length; i++) {
+      if (keep[i]) continue;
+      const touch = (j: number) => j >= 0 && j < out.length && keep[j] && out[j].pi === out[i].pi && (Math.abs(out[j].e - out[i].s) < 0.1 || Math.abs(out[i].e - out[j].s) < 0.1);
+      if (touch(i - 1) || touch(i + 1)) keep[i] = true;
+    }
+  }
+  return out.filter((_, i) => keep[i]);
+}
+
+/** Ukuran potongan tiap setengah layar (relatif terhadap frame sumber). Setengah layar 9:16 = rasio 9:8. */
+export function splitCrop(seg: SplitSeg, srcW: number, srcH: number): { cw: number; ch: number } {
+  const halfAr = 9 / 8;
+  let ch = clamp(seg.fh * 3.4, 0.42, 1);
+  let cw = (ch * srcH * halfAr) / srcW;
+  if (cw > 1) { cw = 1; ch = (srcW / halfAr) / srcH; }
+  return { cw, ch };
+}
+
+/** Posisi kiri-atas potongan (0..1 frame sumber) untuk wajah di (fx, fy). */
+export function splitPos(fx: number, fy: number, cw: number, ch: number): { x: number; y: number } {
+  return { x: clamp(fx - cw / 2, 0, 1 - cw), y: clamp(fy - ch * 0.42, 0, 1 - ch) };
+}
+
+/** Rentang layar terbagi yang aktif di waktu sumber t, kalau ada. */
+export function splitAt(segs: SplitSeg[], t: number): SplitSeg | null {
+  return segs.find((g) => t >= g.s && t < g.e) ?? null;
+}
+
+/** Satu ukuran potongan untuk semua rentang layar terbagi di klip (ffmpeg butuh ukuran tetap). */
+export function splitCropAll(segs: SplitSeg[], srcW: number, srcH: number): { cw: number; ch: number } {
+  return splitCrop({ s: 0, e: 0, a: [0, 0], b: [0, 0], fh: Math.max(0, ...segs.map((g) => g.fh)) }, srcW, srcH);
+}
+
+/** Rentang layar terbagi dalam waktu hasil (detik). */
+export function splitOutRanges(c: Clip, segs: SplitSeg[]): { s: number; e: number; seg: SplitSeg }[] {
+  const speed = c.speed || 1;
+  const out: { s: number; e: number; seg: SplitSeg }[] = [];
+  for (const p of mappedParts(c)) {
+    for (const g of segs) {
+      if ((g.pi !== undefined && g.pi !== p.i) || g.e <= p.s || g.s >= p.e) continue;
+      const s = (p.o + Math.max(0, g.s - p.s)) / speed;
+      const e = (p.o + Math.min(p.e, g.e) - p.s) / speed;
+      if (e - s > 0.2) out.push({ s, e, seg: g });
+    }
+  }
+  return out;
+}
+
+/** Ekspresi ffmpeg posisi potongan (x atau y, piksel) untuk setengah layar atas ('a') atau bawah ('b'). */
+export function splitExpr(c: Clip, segs: SplitSeg[], who: 'a' | 'b', axis: 'x' | 'y', srcW: number, srcH: number): string {
+  const { cw, ch } = splitCropAll(segs, srcW, srcH);
+  const rs = splitOutRanges(c, segs);
+  if (!rs.length) return '0';
+  const val = (g: SplitSeg) => { const f = g[who]; const p = splitPos(f[0], f[1], cw, ch); return axis === 'x' ? Math.round(p.x * srcW) : Math.round(p.y * srcH); };
+  let expr = String(val(rs[rs.length - 1].seg));
+  for (let i = rs.length - 2; i >= 0; i--) expr = `if(lt(t,${f4(rs[i].e)}),${val(rs[i].seg)},${expr})`;
+  return expr;
 }

@@ -185,3 +185,19 @@ export function autoPlace(face: { x: number; y: number } | null, index: number, 
   // narasumber di tengah: bergantian di atas kepala dan di bawah wajah (di depan badan), tidak pernah menutupi wajah
   return index % 2 === 0 ? 'atas' : 'bawah';
 }
+
+/** Seberapa luas blok subtitle menimpa kotak wajah (0 = tidak menutupi). rects dalam 0..1 bingkai. */
+export function blockOverlap(b: LBlock, rects: { x0: number; y0: number; x1: number; y1: number }[], W: number, H: number): number {
+  let sum = 0;
+  for (const w of b.words) {
+    const pad = w.em * 0.12;
+    const x0 = (w.cx - w.width / 2 - pad) / W, x1 = (w.cx + w.width / 2 + pad) / W;
+    const y0 = (w.cy - w.em * 0.55) / H, y1 = (w.cy + w.em * 0.55) / H;
+    for (const r of rects) {
+      const ox = Math.min(x1, r.x1) - Math.max(x0, r.x0);
+      const oy = Math.min(y1, r.y1) - Math.max(y0, r.y0);
+      if (ox > 0 && oy > 0) sum += ox * oy;
+    }
+  }
+  return sum;
+}

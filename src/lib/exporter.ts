@@ -61,7 +61,7 @@ export async function renderClip(a: RenderArgs): Promise<Blob> {
 
           let assPath: string | null = null;
           if (hasAssContent(clip)) {
-            if (isDynamic(clip)) await loadSubFonts();
+            if (isDynamic(clip) || clip.hookTitle) await loadSubFonts();
             await ff.writeFile('klip.ass', toAss(clip, W, H, a.srcW, a.srcH));
             temp.push('klip.ass');
             await ensureDir(ff, '/fonts');
@@ -73,7 +73,7 @@ export async function renderClip(a: RenderArgs): Promise<Blob> {
           }
 
           let wmPath: string | null = null;
-          if (clip.watermark.enabled) {
+          if (clip.watermark.enabled && clip.watermark.source !== 'teks') {
             const wm = clip.watermark;
             const chLogo = wm.source === 'channel' && clip.channel ? CHANNELS[clip.channel].logo : null;
             const bytes = wm.source === 'custom' && wm.customDataUrl

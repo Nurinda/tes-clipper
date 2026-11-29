@@ -95,6 +95,27 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
       ctx.fillRect(i * 3, mid - hh, 2, hh * 2);
     }
 
+    // grafik Most Replayed YouTube (kalau ada), digambar tipis di atas gelombang
+    const heat = project.analysis?.heat;
+    if (heat?.length) {
+      const top = LANE + 1, hgt = (H - LANE - 16) * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x(Math.max(a, heat[0].s)), top + hgt);
+      for (const hp of heat) {
+        if (hp.e < a || hp.s > b) continue;
+        const y = top + hgt * (1 - hp.v);
+        ctx.lineTo(x(Math.max(a, hp.s)), y);
+        ctx.lineTo(x(Math.min(b, hp.e)), y);
+      }
+      ctx.lineTo(x(Math.min(b, heat[heat.length - 1].e)), top + hgt);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(237,24,71,.13)';
+      ctx.strokeStyle = 'rgba(237,24,71,.55)';
+      ctx.lineWidth = 1;
+      ctx.fill();
+      ctx.stroke();
+    }
+
     // penggaris waktu
     const step = niceStep(span, w);
     ctx.fillStyle = mute;
@@ -106,7 +127,7 @@ export default function Timeline({ clip, project, zoom }: { clip: Clip; project:
       if (px > 4 && px < w - 30) ctx.fillText(fmtTime(s), px + 3, H - 1);
     }
     // eslint-disable-next-line
-  }, [w, a, b, clip.start, clip.end, clip.extra, clip.id, project.clips, project.energy, theme]);
+  }, [w, a, b, clip.start, clip.end, clip.extra, clip.id, project.clips, project.energy, project.analysis, theme]);
 
   const scrub = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect();

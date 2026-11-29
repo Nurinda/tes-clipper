@@ -4,9 +4,9 @@ import type { Clip } from '../types';
 import { ASPECT_RATIO } from '../types';
 import { useApp, usePlayhead } from '../store';
 import { player, togglePlay } from '../lib/player';
-import { FONT_FILES, isDynamic, layoutClip } from '../lib/subtitles';
-import { mappedParts, partsOf, srcToOut } from '../lib/segments';
-import { cropPosAt, zoomAt, zoomStarts } from '../lib/framing';
+import { FONT_FILES, HOOK_DUR, hookLayout, isDynamic, layoutClip, wmText } from '../lib/subtitles';
+import { mappedParts, outDuration, partsOf, srcToOut } from '../lib/segments';
+import { cropPosAt, splitAt, splitCropAll, splitPos, splitSegments, zoomAt, zoomStarts, type SplitSeg } from '../lib/framing';
 import { CHANNELS, asset } from '../lib/channels';
 import { loadSubFonts } from '../lib/sublayout';
 
@@ -27,6 +27,70 @@ function BlurBg({ video, w, h }: { video: HTMLVideoElement | null; w: number; h:
   return <canvas ref={ref} width={48} height={Math.max(8, Math.round(48 * (h / w)))} className="absolute inset-0 h-full w-full scale-125 blur-xl" aria-hidden />;
 }
 
+/** Layar terbagi: dua potongan wajah (atas = orang kiri, bawah = orang kanan) digambar dari video yang sama. */
+function SplitLayer({ video, seg, crop, w, h, filter }: { video: HTMLVideoElement | null; seg: SplitSeg; crop: { cw: number; ch: number }; w: number; h: number; filter: string }) {
+  const top = useRef<HTMLCanvasElement>(null);
+  const bot = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!video) return;
+    let raf = 0;
+    const draw = () => {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (vw) {
+        for (const [c, f] of [[top.current, seg.a], [bot.current, seg.b]] as const) {
+          const ctx = c?.getContext('2d');
+          if (!c || !ctx) continue;
+          const p = splitPos(f[0], f[1], crop.cw, crop.ch);
+          ctx.drawImage(video, p.x * vw, p.y * vh, crop.cw * vw, crop.ch * vh, 0, 0, c.width, c.height);
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [video, seg, crop.cw, crop.ch]);
+  const cw = Math.round(Math.min(540, w));
+  const ch = Math.round(cw * (h / 2 / w));
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col" style={{ filter }} aria-hidden>
+      <canvas ref={top} width={cw} height={ch} className="h-1/2 w-full" />
+      <canvas ref={bot} width={cw} height={ch} className="h-1/2 w-full" />
+    </div>
+  );
+}
+
+/** Endtag channel di pratinjau: video endtag digambar ke kanvas dengan green screen dibuang. */
+function EndtagLayer({ et, w, h }: { et: HTMLVideoElement | null; w: number; h: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c || !et) return;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    let raf = 0;
+    const draw = () => {
+      if (et.readyState >= 2 && et.dataset.on === '1') {
+        ctx.drawImage(et, 0, 0, c.width, c.height);
+        const img = ctx.getImageData(0, 0, c.width, c.height);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          const m = Math.max(r, b);
+          // hijau terang (#0FFD12) dibuat transparan, tepinya dihaluskan
+          const k = (g - m - 40) / 50;
+          if (k > 0) d[i + 3] = k >= 1 ? 0 : Math.round(255 * (1 - k));
+        }
+        ctx.putImageData(img, 0, 0);
+      } else ctx.clearRect(0, 0, c.width, c.height);
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [et]);
+  const cw = Math.round(Math.min(480, w));
+  return <canvas ref={ref} width={cw} height={Math.round(cw * (h / w))} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden />;
+}
+
 export default function Preview({ clip }: { clip: Clip }) {
   const { videoUrl, video, updateClip } = useApp();
   const t = usePlayhead((s) => s.t);
@@ -35,6 +99,11 @@ export default function Preview({ clip }: { clip: Clip }) {
   const [box, setBox] = useState({ w: 640, h: 560 });
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const [hint, setHint] = useState(true);
+  const etRef = useRef<HTMLVideoElement>(null);
+  const [etEl, setEtEl] = useState<HTMLVideoElement | null>(null);
+  const ch0 = clip.channel ? CHANNELS[clip.channel] : null;
+  const etOn = !!(clip.endtag && ch0);
+  useEffect(() => { setEtEl(etRef.current); }, [etOn]);
 
   const ar = clip.aspect === 'asli' ? video.w / video.h : ASPECT_RATIO[clip.aspect][0] / ASPECT_RATIO[clip.aspect][1];
 
@@ -77,7 +146,34 @@ export default function Preview({ clip }: { clip: Clip }) {
     const parts = partsOf(clip);
     let raf = 0;
     let curPart = 0;
+    const et = etOn ? etRef.current : null;
+    const outDur = outDuration(clip);
+    const lead = ch0 ? Math.min(ch0.endtag.lead, outDur * 0.5) : 0;
+    const etStart = outDur - lead;
+    let holding = false; // klip ditahan di frame terakhir sementara endtag diputar
+    const etOff = () => { if (et) { et.pause(); et.dataset.on = '0'; } holding = false; };
+    const relOf = (ct: number) => srcToOut(clip, ct, curPart) ?? 0;
+    const onEtEnd = () => {
+      if (!holding) return;
+      etOff();
+      curPart = 0;
+      v.currentTime = parts[0].s;
+      v.play().catch(() => undefined);
+    };
+    et?.addEventListener('ended', onEtEnd);
     const tick = () => {
+      if (holding) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      if (et && !v.paused) {
+        const r = relOf(v.currentTime);
+        if (r >= etStart && et.dataset.on !== '1') {
+          et.dataset.on = '1';
+          et.currentTime = Math.max(0, r - etStart);
+          et.play().catch(() => undefined);
+        } else if (r < etStart - 0.1 && et.dataset.on === '1') etOff();
+      }
       if (!v.paused) {
         const ct = v.currentTime;
         const p = parts[curPart];
@@ -86,6 +182,13 @@ export default function Preview({ clip }: { clip: Clip }) {
           const k = parts.findIndex((q) => ct >= q.s - 0.05 && ct < q.e);
           if (k >= 0) curPart = k; else { curPart = 0; v.currentTime = parts[0].s; }
         } else if (ct >= p.e - 0.02) {
+          if (et && curPart === parts.length - 1 && et.dataset.on === '1' && !et.ended) {
+            // tahan frame terakhir sampai endtag selesai, seperti di hasil ekspor
+            holding = true;
+            v.pause();
+            raf = requestAnimationFrame(tick);
+            return;
+          }
           curPart = (curPart + 1) % parts.length;
           v.currentTime = parts[curPart].s;
         }
@@ -99,12 +202,21 @@ export default function Preview({ clip }: { clip: Clip }) {
       const k = parts.findIndex((q) => v.currentTime >= q.s - 0.05 && v.currentTime < q.e - 0.05);
       if (k < 0) { curPart = 0; v.currentTime = parts[0].s; } else curPart = k;
     };
-    const onPause = () => usePlayhead.getState().setPlaying(false);
-    const onSeeked = () => usePlayhead.getState().set(v.currentTime);
+    const onPause = () => { if (!holding) { usePlayhead.getState().setPlaying(false); et?.pause(); } };
+    const onSeeked = () => {
+      usePlayhead.getState().set(v.currentTime);
+      if (!et || holding) return;
+      // saat dijeda dan digeser ke detik terakhir, tampilkan frame endtag yang sesuai
+      const r = relOf(v.currentTime);
+      if (v.paused && r >= etStart) { et.dataset.on = '1'; et.currentTime = Math.max(0, r - etStart); }
+      else if (v.paused) etOff();
+    };
+    const onPlay2 = () => { if (holding) return; if (et && et.dataset.on === '1' && et.paused && relOf(v.currentTime) >= etStart) et.play().catch(() => undefined); };
+    v.addEventListener('play', onPlay2);
     v.addEventListener('play', onPlay); v.addEventListener('pause', onPause); v.addEventListener('seeked', onSeeked);
-    return () => { cancelAnimationFrame(raf); v.removeEventListener('play', onPlay); v.removeEventListener('pause', onPause); v.removeEventListener('seeked', onSeeked); };
+    return () => { cancelAnimationFrame(raf); etOff(); et?.removeEventListener('ended', onEtEnd); v.removeEventListener('play', onPlay2); v.removeEventListener('play', onPlay); v.removeEventListener('pause', onPause); v.removeEventListener('seeked', onSeeked); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [partsKey, videoUrl]);
+  }, [partsKey, videoUrl, etOn, clip.speed, clip.channel]);
 
   // geser bingkai (mode potong tengah)
   const drag = useRef<{ x: number; y: number; px: number; py: number; moved: boolean } | null>(null);
@@ -158,6 +270,11 @@ export default function Preview({ clip }: { clip: Clip }) {
   const zoom = zoomAt(clip, rel, starts);
   const ch = clip.channel ? CHANNELS[clip.channel] : null;
   const crossing = mappedParts(clip).length > 1;
+  const splits = useMemo(() => splitSegments(clip), [clip]);
+  const splitNow = splitAt(splits, t);
+  const splitCrop = useMemo(() => splitCropAll(splits, video.w, video.h), [splits, video.w, video.h]);
+  const hook = clip.hookTitle && clip.hook.trim() && rel < HOOK_DUR ? hookLayout(clip, fw, fh) : null;
+  const wt = wmText(clip);
 
   const subPos = useMemo(() => {
     const p = clip.subs.position;
@@ -193,6 +310,22 @@ export default function Preview({ clip }: { clip: Clip }) {
             transform: zoom !== 1 ? `scale(${zoom})` : undefined, transformOrigin: '50% 42%',
           }}
         />
+
+        {splitNow && <SplitLayer video={el} seg={splitNow} crop={splitCrop} w={fw} h={fh} filter={css} />}
+
+        {hook && (
+          <div className="pointer-events-none absolute inset-x-0 flex flex-col items-center" style={{ top: hook.top - hook.padY }}>
+            {hook.lines.map((ln, i) => (
+              <span
+                key={i} className="whitespace-nowrap text-white"
+                style={{
+                  fontFamily: FONT_FILES[hook.font].css, fontWeight: FONT_FILES[hook.font].weight, fontSize: hook.fs, lineHeight: `${hook.lh}px`,
+                  background: 'rgba(0,0,0,.75)', padding: `${i === 0 ? hook.padY : 0}px ${hook.padX}px ${i === hook.lines.length - 1 ? hook.padY : 0}px`,
+                }}
+              >{ln}</span>
+            ))}
+          </div>
+        )}
 
         {shown.map((w, i) => (
           <span
@@ -261,11 +394,29 @@ export default function Preview({ clip }: { clip: Clip }) {
           </div>
         )}
 
-        {clip.watermark.enabled && wmSrc && (
+        {wt && (
+          <span
+            className="pointer-events-none absolute whitespace-nowrap text-white"
+            style={{
+              ...wmPos[clip.watermark.corner], ...(clip.watermark.corner === 'ka' || clip.watermark.corner === 'ki' ? { top: fw * 0.04 } : { bottom: fw * 0.04 }),
+              ...(clip.watermark.corner === 'ka' || clip.watermark.corner === 'ba' ? { right: fw * 0.04 } : { left: fw * 0.04 }),
+              fontFamily: FONT_FILES.geist.css, fontWeight: 800, fontSize: fw * (clip.watermark.size / 100) * 0.24, lineHeight: 1,
+              opacity: clip.watermark.opacity, textShadow: '0 0 2px #000, 0 0 2px #000',
+            }}
+          >{wt}</span>
+        )}
+        {clip.watermark.enabled && clip.watermark.source !== 'teks' && wmSrc && (
           <img
             src={wmSrc} alt="" className="pointer-events-none absolute"
             style={{ ...wmPos[clip.watermark.corner], width: `${clip.watermark.size}%`, opacity: clip.watermark.opacity }}
           />
+        )}
+
+        {etOn && ch0 && (
+          <>
+            <video ref={etRef} src={asset(fw > fh ? ch0.endtag.landscape : ch0.endtag.vertical)} muted playsInline preload="auto" className="hidden" data-on="0" />
+            <EndtagLayer et={etEl} w={fw} h={fh} />
+          </>
         )}
 
         {cover && hint && clip.fit !== 'fokus' && (overflowX > 1 || overflowY > 1) && (

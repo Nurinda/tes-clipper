@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Aspect, AnalysisOptions, ChannelId, Clip, ClipKind, ContentStyle, Fit, Project } from './types';
+import type { Aspect, AnalysisOptions, ChannelId, Clip, ClipFormat, ClipKind, ContentStyle, Fit, Project } from './types';
 import { analyzeVideo, STEP_LABELS, type StepId, type StepState } from './lib/analyze';
-import { makeClip, migrateClip } from './lib/clipDefaults';
+import { formatDefaults, makeClip, migrateClip } from './lib/clipDefaults';
+import { cred, type Cred, type Provider } from './lib/openai';
+import type { CaptionPreset } from './lib/presets';
+import { channelPatch } from './lib/channels';
 import { analyzeFraming, framingFresh } from './lib/framing';
 import { coverOf, pickCandidates } from './lib/cover';
 import { regenSubs } from './lib/subtitles';
@@ -10,6 +13,7 @@ import { exportOne, zipResults, type ExportResult } from './lib/exporter';
 import type { ExportOptions } from './lib/ffargs';
 import { cancelFFmpeg } from './lib/ffmpeg';
 import { getFile, saveFile, saveProject } from './lib/storage';
+import { toPlayableMp4 } from './lib/convert';
 import { clamp, downloadBlob, slug, uid } from './lib/utils';
 
 /* ------------------------------------------------------------------ */
@@ -21,6 +25,14 @@ export interface Settings {
   model: string;
   models: string[];
   transcribeModel: string;
+  /** key Groq (gratis, untuk transkrip cepat dan/atau memilih momen) */
+  groqKey?: string;
+  sttProvider?: Provider;
+  chatProvider?: Provider;
+  groqModel?: string;
+  groqSttModel?: string;
+  /** preset caption buatan sendiri */
+  capPresets?: CaptionPreset[];
   theme: 'terang' | 'gelap';
   saveCopy: boolean;
   defaults: {
@@ -33,6 +45,10 @@ export interface Settings {
     kinds?: ClipKind[];
     allowJump?: boolean;
     channel?: ChannelId | null;
+    format?: ClipFormat;
+    split?: boolean;
+    hookFront?: boolean;
+    aida?: boolean;
   };
 }
 
@@ -50,6 +66,12 @@ export const useSettings = create<SettingsStore>()(
       model: 'gpt-5.5',
       models: [],
       transcribeModel: 'whisper-1',
+      groqKey: '',
+      sttProvider: 'openai',
+      chatProvider: 'openai',
+      groqModel: 'llama-3.3-70b-versatile',
+      groqSttModel: 'whisper-large-v3-turbo',
+      capPresets: [],
       theme: prefersDark ? 'gelap' : 'terang',
       saveCopy: true,
       defaults: { aspect: '9:16', fit: 'fokus', targetDur: 45, maxClips: 8, contentStyle: 'podcast', language: 'id', kinds: ['penting', 'humor', 'quote'], allowJump: true, channel: 'tekno' },
@@ -59,6 +81,23 @@ export const useSettings = create<SettingsStore>()(
     { name: 'clipper-settings' },
   ),
 );
+
+/** Kredensial AI yang sedang dipakai. */
+export function chatCred(s: Settings = useSettings.getState()): { cred: Cred; model: string } {
+  const p = s.chatProvider ?? 'openai';
+  return p === 'groq'
+    ? { cred: cred('groq', (s.groqKey || '').trim()), model: s.groqModel || 'llama-3.3-70b-versatile' }
+    : { cred: cred('openai', s.apiKey.trim()), model: s.model };
+}
+export function sttCred(s: Settings = useSettings.getState()): { cred: Cred; model: string } {
+  const p = s.sttProvider ?? 'openai';
+  return p === 'groq'
+    ? { cred: cred('groq', (s.groqKey || '').trim()), model: s.groqSttModel || 'whisper-large-v3-turbo' }
+    : { cred: cred('openai', s.apiKey.trim()), model: s.transcribeModel };
+}
+/** Semua key yang dibutuhkan untuk analisis AI sudah diisi? */
+export const aiReady = (s: Settings) => !!chatCred(s).cred.key && !!sttCred(s).cred.key;
+export const chatReady = (s: Settings) => !!chatCred(s).cred.key;
 
 /* ------------------------------------------------------------------ */
 /* Toast                                                               */
@@ -115,6 +154,8 @@ interface AppState {
   needFile: boolean;
   selectedId: string | null;
   pending: Pending | null;
+  /** sedang mengubah video ke MP4 */
+  converting: { name: string; ratio: number; msg: string } | null;
   steps: StepState[];
   analyzeError: string | null;
   past: Clip[];
@@ -199,6 +240,7 @@ export const useApp = create<AppState>((set, get) => ({
   needFile: false,
   selectedId: null,
   pending: null,
+  converting: null,
   steps: [],
   analyzeError: null,
   past: [],
@@ -214,10 +256,22 @@ export const useApp = create<AppState>((set, get) => ({
 
   pickFile: async (file) => {
     try {
-      const m = await readVideoMeta(file);
+      let m: Awaited<ReturnType<typeof readVideoMeta>>;
+      try {
+        m = await readVideoMeta(file);
+      } catch (e) {
+        // AVI, MKV, atau MOV yang tidak bisa diputar browser: ubah dulu ke MP4 di perangkat ini
+        if (!/\.(avi|mkv|mov|wmv|flv|mpe?g|ts|m2ts|3gp)$/i.test(file.name)) throw e;
+        set({ converting: { name: file.name, ratio: 0, msg: 'Menyiapkan' } });
+        const ok = (f: File) => readVideoMeta(f).then(() => true, () => false);
+        file = await toPlayableMp4(file, (ratio, msg) => set({ converting: { name: file.name, ratio, msg } }), ok);
+        m = await readVideoMeta(file);
+      }
       set({ pending: { file, duration: m.duration, w: m.w, h: m.h } });
     } catch (e) {
       toast((e as Error).message, 'error');
+    } finally {
+      set({ converting: null });
     }
   },
   clearPending: () => set({ pending: null }),
@@ -245,10 +299,11 @@ export const useApp = create<AppState>((set, get) => ({
         file: pending.file,
         duration: pending.duration,
         options,
-        apiKey: s.apiKey,
-        model: s.model,
-        transcribeModel: s.transcribeModel,
-        defaults: { aspect: s.defaults.aspect, fit: s.defaults.fit },
+        chat: chatCred(s).cred,
+        model: chatCred(s).model,
+        stt: sttCred(s).cred,
+        transcribeModel: sttCred(s).model,
+        defaults: formatDefaults(options.format, s.defaults.aspect, s.defaults.fit),
         onStep: update,
         signal: analysisCtl.signal,
       });
@@ -344,7 +399,10 @@ export const useApp = create<AppState>((set, get) => ({
     const { project } = get();
     if (!project) return;
     const s = useSettings.getState();
-    const c = makeClip(clamp(start, 0, project.duration - 1), clamp(end, 1, project.duration), { aspect: s.defaults.aspect, fit: s.defaults.fit }, { title: 'Klip baru' });
+    let c = makeClip(clamp(start, 0, project.duration - 1), clamp(end, 1, project.duration), { aspect: s.defaults.aspect, fit: s.defaults.fit }, { title: 'Klip baru' });
+    // klip manual ikut channel proyek (logo, endtag, subtitle) seperti klip hasil AI
+    const chId = project.analysis?.channel ?? project.clips.find((x) => x.channel)?.channel ?? null;
+    if (chId) c = { ...c, ...channelPatch(c, chId) };
     set({ project: { ...project, clips: [...project.clips, c] }, selectedId: c.id });
   },
   removeClip: (id) => {
@@ -514,7 +572,7 @@ export const useApp = create<AppState>((set, get) => ({
         fadeIn: src.fadeIn, fadeOut: src.fadeOut, normalize: src.normalize,
         subs,
         watermark: structuredClone(src.watermark),
-        zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit,
+        zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit, split: src.split, hookTitle: src.hookTitle && !!c.hook.trim(),
         cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize },
       };
     });

@@ -1,4 +1,4 @@
-import type { Clip, Aspect, Fit, CoverSettings } from '../types';
+import type { Clip, Aspect, ClipFormat, Fit, CoverSettings } from '../types';
 import { uid } from './utils';
 
 export const DEFAULT_COVER: CoverSettings = {
@@ -7,6 +7,20 @@ export const DEFAULT_COVER: CoverSettings = {
 };
 
 export interface ClipDefaults { aspect: Aspect; fit: Fit }
+
+/** Format di pilihan awal → rasio dan cara mengisi bingkai. Tanpa format, pakai bawaan di Pengaturan. */
+export const FORMATS: { v: ClipFormat; label: string; hint: string; aspect: Aspect; fit: Fit }[] = [
+  { v: 'face', label: 'Face 9:16', hint: 'Podcast, wawancara. Mengikuti wajah narasumber.', aspect: '9:16', fit: 'fokus' },
+  { v: 'blur', label: 'Blur 9:16', hint: 'Video tampil utuh dengan latar blur.', aspect: '9:16', fit: 'blur' },
+  { v: 'square', label: 'Square 1:1', hint: 'Feed Instagram, Facebook, LinkedIn.', aspect: '1:1', fit: 'fokus' },
+  { v: 'feed', label: 'Feed 4:5', hint: 'Feed Instagram tegak.', aspect: '4:5', fit: 'fokus' },
+  { v: 'landscape', label: 'Landscape 16:9', hint: 'YouTube biasa.', aspect: '16:9', fit: 'blur' },
+  { v: 'asli', label: 'Rasio asli', hint: 'Tanpa mengubah rasio video.', aspect: 'asli', fit: 'crop' },
+];
+export function formatDefaults(f: ClipFormat | undefined, aspect: Aspect, fit: Fit): ClipDefaults {
+  const x = f ? FORMATS.find((o) => o.v === f) : undefined;
+  return x ? { aspect: x.aspect, fit: x.fit } : { aspect, fit };
+}
 
 export function makeClip(
   start: number,
@@ -66,6 +80,11 @@ export function makeClip(
     channel: null,
     endtag: false,
     credit: false,
+    split: false,
+    hookTitle: false,
+    scores: null,
+    heat: null,
+    hookFront: false,
     ...extra,
   };
 }

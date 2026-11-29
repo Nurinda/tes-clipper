@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Eye, EyeOff, Wand2 } from 'lucide-react';
 import { toast, useApp, useSettings } from '../store';
 import { Field, Section, Seg, Slider, Toggle } from '../components/ui';
-import { listModels, pickBestModel } from '../lib/openai';
+import { cred, listModels, pickBestModel, type Provider } from '../lib/openai';
 import { clearAll } from '../lib/storage';
 import { LANGS, STYLES } from './Home';
 import type { Aspect, ContentStyle, Fit } from '../types';
@@ -12,6 +12,21 @@ export default function Settings() {
   const { go, closeProject } = useApp();
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showG, setShowG] = useState(false);
+  const [busyG, setBusyG] = useState(false);
+  const [groqModels, setGroqModels] = useState<string[]>([]);
+  const testGroq = async () => {
+    if (!s.groqKey?.trim()) { toast('Isi API key Groq dulu.', 'error'); return; }
+    setBusyG(true);
+    try {
+      const ids = await listModels(cred('groq', s.groqKey.trim()));
+      setGroqModels(ids);
+      toast(`Terhubung ke Groq. ${ids.some((i) => /whisper/.test(i)) ? 'Whisper tersedia.' : ''}`, 'ok');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+    setBusyG(false);
+  };
 
   const test = async () => {
     if (!s.apiKey.trim()) { toast('Isi API key dulu.', 'error'); return; }
@@ -56,6 +71,46 @@ export default function Settings() {
           <Field label="Model transkripsi" hint="whisper-1 dipakai karena bisa memberi waktu per kata, yang dibutuhkan subtitle karaoke.">
             <input className="field" value={s.transcribeModel} onChange={(e) => s.set({ transcribeModel: e.target.value })} />
           </Field>
+        </Section>
+
+        <Section title="Groq (gratis dan cepat)">
+          <Field label="API key Groq" hint="Buat gratis di console.groq.com/keys. Satu key bisa dipakai untuk transkrip dan memilih momen. Disimpan hanya di browser ini.">
+            <div className="flex gap-2">
+              <input
+                className="field" type={showG ? 'text' : 'password'} autoComplete="off" spellCheck={false}
+                placeholder="gsk_…" value={s.groqKey ?? ''} onChange={(e) => s.set({ groqKey: e.target.value })}
+              />
+              <button className="icon-btn shrink-0" onClick={() => setShowG(!showG)} aria-label={showG ? 'Sembunyikan key Groq' : 'Tampilkan key Groq'}>
+                {showG ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </Field>
+          <button className="btn btn-soft btn-sm" onClick={testGroq} disabled={busyG}>
+            <Wand2 size={15} /> {busyG ? 'Memeriksa…' : 'Tes koneksi Groq'}
+          </button>
+          <Field label="Transkrip memakai">
+            <Seg<Provider> value={s.sttProvider ?? 'openai'} onChange={(v) => s.set({ sttProvider: v })} options={[
+              { v: 'openai', label: 'OpenAI Whisper' }, { v: 'groq', label: 'Groq Whisper (gratis)' },
+            ]} />
+          </Field>
+          {s.sttProvider === 'groq' && (
+            <Field label="Model transkrip Groq" hint="whisper-large-v3-turbo paling cepat; whisper-large-v3 sedikit lebih akurat.">
+              <input className="field" list="groq-stt" value={s.groqSttModel ?? 'whisper-large-v3-turbo'} onChange={(e) => s.set({ groqSttModel: e.target.value })} />
+              <datalist id="groq-stt">{['whisper-large-v3-turbo', 'whisper-large-v3', ...groqModels.filter((m) => /whisper/.test(m))].map((m) => <option key={m} value={m} />)}</datalist>
+            </Field>
+          )}
+          <Field label="Memilih momen dan menulis judul memakai">
+            <Seg<Provider> value={s.chatProvider ?? 'openai'} onChange={(v) => s.set({ chatProvider: v })} options={[
+              { v: 'openai', label: 'OpenAI GPT' }, { v: 'groq', label: 'Groq' },
+            ]} />
+          </Field>
+          {s.chatProvider === 'groq' && (
+            <Field label="Model Groq untuk memilih momen">
+              <input className="field" list="groq-chat" value={s.groqModel ?? 'llama-3.3-70b-versatile'} onChange={(e) => s.set({ groqModel: e.target.value })} />
+              <datalist id="groq-chat">{['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', ...groqModels.filter((m) => !/whisper|guard|tts/.test(m))].map((m) => <option key={m} value={m} />)}</datalist>
+            </Field>
+          )}
+          <p className="text-xs text-mute">Transkrip offline tanpa internet (Faster-Whisper) hanya bisa di aplikasi desktop, tidak di aplikasi web ini.</p>
         </Section>
 
         <Section title="Bawaan untuk proyek baru">

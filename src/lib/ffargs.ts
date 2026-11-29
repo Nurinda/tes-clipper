@@ -1,6 +1,6 @@
 import type { Aspect, Clip, Part } from '../types';
 import { CHANNELS } from './channels';
-import { cropExpr, needsZoom, zoomExpr } from './framing';
+import { cropExpr, needsZoom, splitCropAll, splitExpr, splitOutRanges, splitSegments, zoomExpr } from './framing';
 import { outDuration, partsOf } from './segments';
 import { ASPECT_RATIO } from '../types';
 
@@ -116,6 +116,28 @@ export function buildRenderArgs(r: RenderInput): string[] {
   // zoom halus: perbesar pelan-pelan tiap shot, pusat sedikit di atas tengah (area wajah)
   if (needsZoom(clip)) {
     chain += `,zoompan=z='${zoomExpr(clip, FPS)}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)*0.42':d=1:s=${W}x${H}:fps=${FPS},setsar=1`;
+  }
+
+  // layar terbagi atas-bawah saat dua orang terlihat (orang kiri di atas, kanan di bawah)
+  const segs = cover ? splitSegments(clip) : [];
+  const ranges = segs.length ? splitOutRanges(clip, segs) : [];
+  if (ranges.length) {
+    const { cw, ch } = splitCropAll(segs, r.srcW, r.srcH);
+    const pw = even(cw * r.srcW), ph = even(ch * r.srcH);
+    const hH = even(H / 2);
+    // sumber dipecah: satu untuk bingkai biasa, dua untuk potongan wajah
+    chain = chain.replace(vsrc + pre, '[sm]');
+    graph.push(`${vsrc}${pre}split=3[sm][sa][sb]`);
+    graph.push(`${chain}[mz]`);
+    for (const who of ['a', 'b'] as const) {
+      graph.push(
+        `[s${who}]crop=w=${pw}:h=${ph}:x='${splitExpr(clip, segs, who, 'x', r.srcW, r.srcH)}':y='${splitExpr(clip, segs, who, 'y', r.srcW, r.srcH)}',` +
+        `scale=${W}:${who === 'a' ? hH : H - hH},setsar=1[t${who}]`,
+      );
+    }
+    graph.push(`[ta][tb]vstack=inputs=2,setsar=1[sv]`);
+    const en = ranges.map((x) => `between(t,${n(x.s)},${n(x.e - 0.001)})`).join('+');
+    chain = `[mz][sv]overlay=0:0:enable='${en}'`;
   }
 
   if (clip.brightness !== 0 || clip.contrast !== 1 || clip.saturation !== 1) {

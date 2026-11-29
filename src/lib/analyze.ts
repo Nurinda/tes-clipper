@@ -2,7 +2,8 @@ import type { AnalysisOptions, Project, Transcript } from '../types';
 import { analyzeChunks, extractAudioChunks } from './audio';
 import { cancelFFmpeg } from './ffmpeg';
 import { findHighlightsAi, findHighlightsOffline } from './highlight';
-import { transcribeChunk } from './openai';
+import { transcribeChunk, type Cred } from './openai';
+import { fetchHeatmap } from './heatmap';
 import type { ClipDefaults } from './clipDefaults';
 import { uid } from './utils';
 import { channelPatch } from './channels';
@@ -21,8 +22,11 @@ interface Args {
   file: File;
   duration: number;
   options: AnalysisOptions;
-  apiKey: string;
+  /** penyedia + key untuk memilih momen */
+  chat: Cred;
   model: string;
+  /** penyedia + key untuk transkripsi */
+  stt: Cred;
   transcribeModel: string;
   defaults: ClipDefaults;
   onStep: (id: StepId, ratio: number, detail?: string) => void;
@@ -52,6 +56,20 @@ export async function analyzeVideo(a: Args): Promise<Project> {
     let transcript: Transcript | null = null;
     let clips;
 
+    if (options.heatUrl?.trim() && !options.heat?.length) {
+      a.onStep('energy', 1, 'Mengambil grafik Most Replayed YouTube');
+      try {
+        const h = await fetchHeatmap(options.heatUrl, signal);
+        options.heat = h.markers.length ? h.markers : null;
+        if (!h.markers.length) a.onStep('energy', 1, 'Video ini belum punya grafik Most Replayed, lanjut tanpa heatmap');
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') throw e;
+        console.warn('Heatmap gagal', e);
+        options.heat = null;
+        a.onStep('energy', 1, 'Grafik Most Replayed tidak bisa diambil, lanjut tanpa heatmap');
+      }
+    }
+
     if (options.useAi) {
       a.onStep('transcribe', 0);
       const results: Awaited<ReturnType<typeof transcribeChunk>>[] = new Array(chunks.length);
@@ -61,7 +79,7 @@ export async function analyzeVideo(a: Args): Promise<Project> {
         while (next < chunks.length) {
           const i = next++;
           checkAbort(signal);
-          results[i] = await transcribeChunk(a.apiKey, chunks[i].bytes, chunks[i].offset, a.transcribeModel, options.language, signal);
+          results[i] = await transcribeChunk(a.stt, chunks[i].bytes, chunks[i].offset, a.transcribeModel, options.language, signal);
           done++;
           a.onStep('transcribe', done / chunks.length, `${done} dari ${chunks.length} bagian`);
         }
@@ -81,7 +99,7 @@ export async function analyzeVideo(a: Args): Promise<Project> {
         energy,
         duration: a.duration,
         options,
-        apiKey: a.apiKey,
+        apiKey: a.chat,
         model: a.model,
         defaults: a.defaults,
         signal,
@@ -93,7 +111,9 @@ export async function analyzeVideo(a: Args): Promise<Project> {
       clips = findHighlightsOffline(energy, a.duration, options, a.defaults);
     }
     a.onStep('highlight', 1);
-    if (options.channel) clips = clips.map((c) => ({ ...c, ...channelPatch(c, options.channel) }));
+    if (options.channel) clips = clips.map((c) => ({ ...c, ...channelPatch(c, options.channel, !!options.format) }));
+    if (options.split && (options.format ?? 'face') === 'face') clips = clips.map((c) => (c.aspect === '9:16' && c.fit === 'fokus' ? { ...c, split: true } : c));
+    if (options.aida) clips = clips.map((c) => ({ ...c, hookTitle: !!c.hook }));
 
     return {
       id: uid(),

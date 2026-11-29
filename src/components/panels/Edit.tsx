@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Music, Plus, RefreshCw, ScanFace, Sparkles, Trash2, Upload } from 'lucide-react';
 import type { Aspect, Clip, Fit, Part, ZoomLevel } from '../../types';
-import { toast, useApp, usePlayhead, useSettings } from '../../store';
-import { srcDuration } from '../../lib/segments';
-import { framingFresh } from '../../lib/framing';
+import { toast, useApp, usePlayhead, useSettings, chatCred } from '../../store';
+import { outDuration, partsOf, srcDuration } from '../../lib/segments';
+import { framingFresh, splitSegments } from '../../lib/framing';
 import { KIND_LABEL } from '../../lib/channels';
 import { seek } from '../../lib/player';
 import { Field, Progress, Section, Seg, Slider, Toggle } from '../ui';
 import { fmtTime } from '../../lib/utils';
 import { rewriteMeta } from '../../lib/rewrite';
-import { regenSubs } from '../../lib/subtitles';
+import { syncSubs } from '../../lib/subtitles';
 import { musicFiles } from '../../lib/exporter';
 
 export function TimeInput({ label, value, onChange, max }: { label: string; value: number; onChange: (v: number) => void; max: number }) {
@@ -32,9 +32,43 @@ export function TimeInput({ label, value, onChange, max }: { label: string; valu
   );
 }
 
+const STEPS = [10, 5, 2];
+
+/** Atur satu bagian klip: ketik waktu, geser ±2/±5/±10 detik, atau ambil dari posisi video. */
+function PartEditor({ p, max, onChange, label, onDelete, onSeek }: {
+  p: Part; max: number; label: string; onChange: (p: Part) => void; onDelete?: () => void; onSeek: () => void;
+}) {
+  const setS = (v: number) => onChange({ s: Math.max(0, Math.min(v, p.e - 1)), e: p.e });
+  const setE = (v: number) => onChange({ s: p.s, e: Math.min(max, Math.max(v, p.s + 1)) });
+  const row = (which: 'Awal' | 'Akhir', v: number, apply: (v: number) => void) => (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`${which} ${label}`}>
+      <span className="w-10 text-[11px] font-bold text-mute">{which}</span>
+      {STEPS.map((d) => <button key={-d} type="button" className="btn btn-soft !px-1.5 !py-0.5 text-[11px] tabular-nums" onClick={() => apply(v - d)} aria-label={`${which} mundur ${d} detik`}>−{d}</button>)}
+      {[...STEPS].reverse().map((d) => <button key={d} type="button" className="btn btn-soft !px-1.5 !py-0.5 text-[11px] tabular-nums" onClick={() => apply(v + d)} aria-label={`${which} maju ${d} detik`}>+{d}</button>)}
+      <button type="button" className="btn btn-ghost !px-1.5 !py-0.5 text-[11px]" onClick={() => apply(usePlayhead.getState().t)} title="Pakai posisi video sekarang">dari posisi video</button>
+    </div>
+  );
+  return (
+    <div className="space-y-2 rounded-2xl border border-line p-2.5">
+      <div className="flex items-center justify-between">
+        <button className="text-xs font-bold text-primary hover:underline" onClick={onSeek}>{label} · {fmtTime(p.e - p.s, true)}</button>
+        {onDelete && <button className="icon-btn !h-7 !w-7" aria-label={`Hapus ${label}`} onClick={onDelete}><Trash2 size={14} /></button>}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <TimeInput label="Mulai" value={p.s} max={p.e - 1} onChange={setS} />
+        <TimeInput label="Selesai" value={p.e} max={max} onChange={setE} />
+      </div>
+      {row('Awal', p.s, setS)}
+      {row('Akhir', p.e, setE)}
+    </div>
+  );
+}
+
 export function InfoPanel({ clip }: { clip: Clip }) {
   const { updateClip, project } = useApp();
-  const { apiKey, model, defaults } = useSettings();
+  const settings = useSettings();
+  const { defaults } = settings;
+  const ai = chatCred(settings);
   const [busy, setBusy] = useState(false);
   const [tags, setTags] = useState(clip.hashtags.map((h) => '#' + h).join(' '));
   useEffect(() => setTags(clip.hashtags.map((h) => '#' + h).join(' ')), [clip.id, clip.hashtags.join(',')]);
@@ -43,7 +77,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
     if (!project?.transcript) return;
     setBusy(true);
     try {
-      const r = await rewriteMeta(apiKey, model, project.transcript, clip, project.analysis.language || defaults.language);
+      const r = await rewriteMeta(ai.cred, ai.model, project.transcript, clip, project.analysis.language || defaults.language, !!project.analysis.aida);
       updateClip(clip.id, r);
       toast('Judul dan deskripsi sudah diperbarui.', 'ok');
     } catch (e) { toast((e as Error).message, 'error'); }
@@ -55,14 +89,15 @@ export function InfoPanel({ clip }: { clip: Clip }) {
     try { await navigator.clipboard.writeText(text); toast('Teks sudah disalin.', 'ok'); } catch { toast('Browser menolak menyalin. Salin manual saja.', 'error'); }
   };
 
-  const canAi = !!apiKey && !!project?.transcript;
+  const canAi = !!ai.cred.key && !!project?.transcript;
 
-  const regenIfAuto = (extra: Part[]) => {
-    const next = { ...clip, extra };
-    if (project?.transcript && !clip.subs.edited) {
-      updateClip(clip.id, { extra, subs: regenSubs(project.transcript, next) });
-    } else updateClip(clip.id, { extra });
+  // ubah rentang lalu samakan subtitle (baris yang sudah disunting tetap)
+  const setRange = (patch: Partial<Clip>) => {
+    const next = { ...clip, ...patch };
+    if (project?.transcript) updateClip(clip.id, { ...patch, subs: syncSubs(project.transcript, next) });
+    else updateClip(clip.id, patch);
   };
+  const regenIfAuto = (extra: Part[]) => setRange({ extra });
   const setExtra = (extra: Part[]) => regenIfAuto(extra);
   const addPart = () => {
     const dur = project?.duration ?? 0;
@@ -78,29 +113,21 @@ export function InfoPanel({ clip }: { clip: Clip }) {
   return (
     <div>
       <Section title="Waktu klip">
-        <p className="text-xs font-bold text-mute">Bagian 1</p>
-        <div className="grid grid-cols-2 gap-3">
-          <TimeInput label="Mulai" value={clip.start} max={clip.end - 1} onChange={(v) => updateClip(clip.id, { start: v })} />
-          <TimeInput label="Selesai" value={clip.end} max={project?.duration ?? clip.end} onChange={(v) => updateClip(clip.id, { end: Math.max(v, clip.start + 1) })} />
-        </div>
-        {clip.extra.map((p, i) => (
-          <div key={i} className="space-y-2 rounded-2xl border border-line p-2.5">
-            <div className="flex items-center justify-between">
-              <button className="text-xs font-bold text-primary hover:underline" onClick={() => seek(p.s)}>Bagian {i + 2} (disambung)</button>
-              <button className="icon-btn !h-7 !w-7" aria-label={`Hapus bagian ${i + 2}`} onClick={() => setExtra(clip.extra.filter((_, k) => k !== i))}><Trash2 size={14} /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <TimeInput label="Mulai" value={p.s} max={p.e - 1} onChange={(v) => setExtra(clip.extra.map((q, k) => (k === i ? { ...q, s: Math.min(v, q.e - 1) } : q)))} />
-              <TimeInput label="Selesai" value={p.e} max={project?.duration ?? p.e} onChange={(v) => setExtra(clip.extra.map((q, k) => (k === i ? { ...q, e: Math.max(v, q.s + 1) } : q)))} />
-            </div>
-          </div>
+        {partsOf(clip).map((p, i) => (
+          <PartEditor
+            key={i} p={p} max={project?.duration ?? p.e}
+            label={clip.hookFront && i === 0 ? 'Bagian 1 (hook)' : i === 0 ? 'Bagian 1' : `Bagian ${i + 1} (disambung)`}
+            onSeek={() => seek(p.s)}
+            onChange={(q) => (i === 0 ? setRange({ start: q.s, end: q.e }) : setExtra(clip.extra.map((x, k) => (k === i - 1 ? q : x))))}
+            onDelete={i === 0 ? (clip.extra.length ? () => { const [n, ...rest] = clip.extra; setRange({ start: n.s, end: n.e, extra: rest }); } : undefined) : () => setExtra(clip.extra.filter((_, k) => k !== i - 1))}
+          />
         ))}
-        <button className="btn btn-soft btn-sm w-full" onClick={addPart} disabled={clip.extra.length >= 4}>
+        <button className="btn btn-soft btn-sm w-full" onClick={addPart} disabled={clip.extra.length >= 15}>
           <Plus size={14} /> Sambung bagian lain (klip lompat)
         </button>
         <p className="text-xs text-mute">
-          Ketik dalam format menit:detik, misalnya 29:15. Bagian tambahan diputar setelah bagian 1 dan jadi satu klip.
-          Durasi total {fmtTime(srcDuration(clip), true)}.
+          Ketik dalam format menit:detik, misalnya 29:15, atau geser awal/akhir per 2, 5, atau 10 detik. Subtitle ikut menyesuaikan.
+          Bagian tambahan diputar setelah bagian 1 dan jadi satu klip. Durasi total {fmtTime(outDuration(clip), true)}{clip.speed !== 1 ? ` (${fmtTime(srcDuration(clip), true)} sebelum diatur kecepatannya)` : ''}.
         </p>
       </Section>
 
@@ -127,7 +154,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
         <button className="btn btn-soft btn-sm w-full" disabled={!canAi || busy} onClick={rewrite}>
           <Sparkles size={15} /> {busy ? 'Menulis ulang…' : 'Tulis ulang dengan AI'}
         </button>
-        {!canAi && <p className="text-xs text-mute">Butuh API key OpenAI dan proyek yang dianalisis dengan transkrip.</p>}
+        {!canAi && <p className="text-xs text-mute">Butuh API key (OpenAI atau Groq) dan proyek yang dianalisis dengan transkrip.</p>}
       </Section>
 
       <Section title="Kenapa klip ini dipilih">
@@ -136,7 +163,20 @@ export function InfoPanel({ clip }: { clip: Clip }) {
           {clip.scoreAi !== null && <span className="chip">Penilaian AI {clip.scoreAi}</span>}
           <span className="chip">Energi suara {clip.scoreEnergy}</span>
           {clip.category && <span className="chip">{KIND_LABEL[clip.category]}</span>}
+          {clip.heat != null && <span className="chip">Most Replayed {Math.round(clip.heat * 100)}%</span>}
+          {clip.hookFront && <span className="chip">Hook 5 dtk di depan</span>}
         </div>
+        {clip.scores && (
+          <div className="grid grid-cols-3 gap-2" aria-label="Skor Hook, Flow, Value">
+            {([['Hook', clip.scores.hook], ['Flow', clip.scores.flow], ['Value', clip.scores.value]] as const).map(([k, v]) => (
+              <div key={k} className="rounded-2xl bg-raised px-2 py-1.5 text-center">
+                <span className="block text-[11px] font-bold text-mute">{k}</span>
+                <span className="block text-lg font-extrabold tabular-nums">{v}</span>
+                <span className="mt-0.5 block h-1 overflow-hidden rounded-pill bg-line"><span className="block h-full bg-primary" style={{ width: `${v}%` }} /></span>
+              </div>
+            ))}
+          </div>
+        )}
         <p className="text-sm text-mute">{clip.reason || 'Klip ini kamu buat sendiri.'}</p>
       </Section>
     </div>
@@ -211,6 +251,18 @@ export function FramePanel({ clip }: { clip: Clip }) {
           </>
         )}
       </Section>
+
+      {clip.aspect === '9:16' && clip.fit === 'fokus' && (
+        <Section title="Layar terbagi 2 orang">
+          <Toggle
+            checked={!!clip.split} onChange={(v) => set({ split: v })}
+            label="Bagi layar atas-bawah saat dua orang terlihat"
+            hint={clip.split
+              ? (splitSegments(clip).length ? `Aktif di ${splitSegments(clip).length} bagian klip ini (orang kiri di atas, kanan di bawah).` : 'Belum ada shot dua orang yang terdeteksi di klip ini, jadi bingkai tetap mengikuti yang bicara.')
+              : 'Untuk podcast/wawancara dengan dua orang dalam satu shot.'}
+          />
+        </Section>
+      )}
 
       <Section title="Efek zoom">
         <Seg<ZoomLevel> value={clip.zoom} onChange={(v) => set({ zoom: v })} options={[

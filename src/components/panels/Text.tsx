@@ -1,10 +1,11 @@
-import { useRef } from 'react';
-import { Plus, RefreshCw, Trash2, Type, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Plus, RefreshCw, Save, Trash2, Type, Upload, X } from 'lucide-react';
 import type { ChannelId, Clip, Corner, FontKey, Placement, SubLine, SubPosition, SubStyleName, TextOverlay } from '../../types';
 import { CHANNEL_LIST, channelPatch } from '../../lib/channels';
-import { toast, useApp, usePlayhead } from '../../store';
+import { toast, useApp, usePlayhead, useSettings } from '../../store';
 import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
-import { FONT_FILES, regenSubs, updateLineText } from '../../lib/subtitles';
+import { FONT_FILES, regenSubs, replaceWordEverywhere, updateLineText } from '../../lib/subtitles';
+import { builtinPresets, presetOf, sameLook, type CaptionPreset } from '../../lib/presets';
 import { fmtTime, uid } from '../../lib/utils';
 import { seek } from '../../lib/player';
 import { partsOf } from '../../lib/segments';
@@ -35,6 +36,35 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
 
   const visible = subs.lines.filter((l) => partsOf(clip).some((p) => l.e > p.s && l.s < p.e));
 
+  // preset gaya caption
+  const { capPresets = [], set: setSettings } = useSettings();
+  const presets = builtinPresets(clip.channel);
+  const applyPreset = (p: CaptionPreset) => {
+    const look = { style: p.style, font: p.font, size: p.size, color: p.color, hlColor: p.hlColor, uppercase: p.uppercase, placement: p.placement, position: p.position };
+    if (tr && !subs.edited && p.maxWords !== subs.maxWords) {
+      updateClip(clip.id, { subs: { ...regenSubs(tr, { ...clip, subs: { ...subs, maxWords: p.maxWords } }), ...look, maxWords: p.maxWords, enabled: true } });
+    } else set({ ...look, maxWords: subs.edited ? subs.maxWords : p.maxWords, enabled: subs.enabled || subs.lines.length > 0 });
+  };
+  const [naming, setNaming] = useState<string | null>(null);
+  const savePreset = () => {
+    const name = (naming ?? '').trim();
+    if (!name) return;
+    setSettings({ capPresets: [...capPresets, presetOf(subs, name, uid())] });
+    setNaming(null);
+    toast(`Preset “${name}” disimpan dan bisa dipakai di klip lain.`, 'ok');
+  };
+
+  // koreksi kata di semua baris
+  const [fixFrom, setFixFrom] = useState('');
+  const [fixTo, setFixTo] = useState('');
+  const fixAll = () => {
+    const r = replaceWordEverywhere(subs.lines, fixFrom, fixTo);
+    if (!r.count) { toast(`Kata “${fixFrom}” tidak ditemukan.`, 'info'); return; }
+    set({ lines: r.lines, edited: true });
+    toast(`${r.count} kata diganti.`, 'ok');
+    setFixFrom(''); setFixTo('');
+  };
+
   const editLine = (l: SubLine, text: string) =>
     set({ lines: subs.lines.map((x) => (x.id === l.id ? updateLineText(x, text) : x)), edited: true });
   const delLine = (l: SubLine) => set({ lines: subs.lines.filter((x) => x.id !== l.id), edited: true });
@@ -60,6 +90,45 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         )}
         {outOfRange && subs.edited && (
           <p className="rounded-2xl bg-hot-soft px-3 py-2 text-xs font-bold text-hot">Rentang klip sudah melewati teks yang dibuat sebelumnya. Klik “Buat ulang” di bawah (suntingan manual akan hilang).</p>
+        )}
+      </Section>
+
+      <Section title={clip.channel ? 'Preset caption (guideline channel)' : 'Preset caption'}>
+        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Preset caption">
+          {[...presets, ...capPresets].map((p) => {
+            const on = sameLook(subs, p);
+            const mine = !p.id.startsWith('tekno-') && !p.id.startsWith('umum-');
+            return (
+              <span key={p.id} className="relative">
+                <button
+                  type="button" aria-pressed={on} onClick={() => applyPreset(p)}
+                  className={`w-full rounded-2xl border px-2 py-2 text-left transition-colors ${on ? 'border-primary bg-primary text-white' : 'border-line bg-surface hover:bg-raised'}`}
+                >
+                  <span className="block truncate text-[13px] font-extrabold" style={{ fontFamily: FONT_FILES[p.font].css }}>
+                    {p.uppercase ? p.name.toLocaleUpperCase('id-ID') : p.name}
+                  </span>
+                  <span className={`flex items-center gap-1 text-[10px] ${on ? 'text-white/80' : 'text-mute'}`}>
+                    <span className="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-black/20" style={{ background: p.style === 'karaoke' || p.style === 'caption' ? p.hlColor : p.color }} />
+                    {FONT_FILES[p.font].label} · {p.maxWords} kata
+                  </span>
+                </button>
+                {mine && (
+                  <button
+                    type="button" className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-raised text-mute ring-1 ring-line hover:text-hot"
+                    aria-label={`Hapus preset ${p.name}`} onClick={() => setSettings({ capPresets: capPresets.filter((x) => x.id !== p.id) })}
+                  ><X size={11} /></button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+        {naming === null ? (
+          <button className="btn btn-ghost btn-sm" onClick={() => setNaming('')}><Save size={14} /> Simpan tampilan ini jadi preset</button>
+        ) : (
+          <div className="flex gap-2">
+            <input className="field" autoFocus placeholder="Nama preset" value={naming} maxLength={30} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') savePreset(); if (e.key === 'Escape') setNaming(null); }} />
+            <button className="btn btn-primary btn-sm shrink-0" onClick={savePreset} disabled={!naming.trim()}>Simpan</button>
+          </div>
         )}
       </Section>
 
@@ -97,7 +166,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         />
         <div className="grid grid-cols-2 gap-3">
           <ColorInput label="Warna teks" value={subs.color} onChange={(v) => set({ color: v })} swatches={['#FFFFFF', '#FFD60A', '#00E5E3']} />
-          {subs.style === 'karaoke' && <ColorInput label="Warna sorotan" value={subs.hlColor} onChange={(v) => set({ hlColor: v })} swatches={['#FFD60A', '#00E5E3', '#FF3B6B']} />}
+          {(subs.style === 'karaoke' || (subs.style === 'caption' && !clip.channel)) && <ColorInput label="Warna sorotan" value={subs.hlColor} onChange={(v) => set({ hlColor: v })} swatches={['#FFD60A', '#00E5E3', '#FF3B6B']} />}
         </div>
         <Slider
           label="Kata per baris" value={subs.maxWords} min={1} max={8}
@@ -115,6 +184,17 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
           </div>
         }
       >
+        {visible.length > 0 && (
+          <div className="rounded-2xl bg-raised p-2">
+            <p className="mb-1.5 text-xs font-bold">Koreksi kata salah ketik (semua baris)</p>
+            <div className="flex gap-1.5">
+              <input className="field !py-1 text-sm" placeholder="Salah" value={fixFrom} onChange={(e) => setFixFrom(e.target.value)} aria-label="Kata yang salah" />
+              <input className="field !py-1 text-sm" placeholder="Benar" value={fixTo} onChange={(e) => setFixTo(e.target.value)} aria-label="Kata yang benar" onKeyDown={(e) => { if (e.key === 'Enter') fixAll(); }} />
+              <button className="btn btn-soft btn-sm shrink-0" onClick={fixAll} disabled={!fixFrom.trim() || !fixTo.trim()}>Ganti</button>
+            </div>
+            <p className="mt-1 text-[11px] text-mute">Cocok untuk nama orang atau istilah yang salah dengar. Klik kata di baris mana pun untuk membetulkan satu kata saja. Waktu tiap kata tetap.</p>
+          </div>
+        )}
         {visible.length === 0 && <p className="text-sm text-mute">Belum ada baris. {tr ? 'Klik tombol segarkan untuk membuatnya dari transkrip.' : 'Klik + untuk menambah.'}</p>}
         <ul className="space-y-2">
           {visible.map((l) => (
@@ -134,6 +214,9 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
                   <button className="icon-btn !h-6 !w-6" aria-label="Hapus baris" onClick={() => delLine(l)}><Trash2 size={13} /></button>
                 </span>
               </div>
+              {l.words?.length ? (
+                <WordChips line={l} onFix={(i, w) => set({ lines: subs.lines.map((x) => (x.id === l.id ? fixWord(x, i, w) : x)), edited: true })} />
+              ) : null}
               <textarea
                 className="field !rounded-xl !py-1.5" rows={2} value={l.text}
                 onChange={(e) => editLine(l, e.target.value)}
@@ -143,6 +226,41 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
           ))}
         </ul>
       </Section>
+    </div>
+  );
+}
+
+function fixWord(l: SubLine, i: number, w: string): SubLine {
+  const toks = w.split(/\s+/).filter(Boolean);
+  if (!l.words || !l.words[i]) return l;
+  if (!toks.length) {
+    // kata dihapus: sisa kata tetap di waktunya
+    const words = l.words.filter((_, k) => k !== i);
+    return { ...l, words, text: words.map((x) => x.w).join(' ') };
+  }
+  const old = l.words[i];
+  const d = (old.e - old.s) / toks.length;
+  const words = [...l.words.slice(0, i), ...toks.map((t, k) => ({ w: t, s: old.s + d * k, e: old.s + d * (k + 1) })), ...l.words.slice(i + 1)];
+  return { ...l, words, text: words.map((x) => x.w).join(' ') };
+}
+
+/** Kata-kata satu baris; klik untuk membetulkan satu kata tanpa mengubah waktunya. */
+function WordChips({ line, onFix }: { line: SubLine; onFix: (i: number, w: string) => void }) {
+  const [edit, setEdit] = useState<{ i: number; v: string } | null>(null);
+  return (
+    <div className="mb-1 flex flex-wrap gap-1" aria-label="Kata per kata">
+      {line.words!.map((w, i) =>
+        edit?.i === i ? (
+          <input
+            key={i} autoFocus className="w-24 rounded-md border border-primary bg-bg px-1 text-xs" value={edit.v} aria-label="Betulkan kata"
+            onChange={(e) => setEdit({ i, v: e.target.value })}
+            onBlur={() => { if (edit.v !== w.w) onFix(i, edit.v); setEdit(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setEdit(null); }}
+          />
+        ) : (
+          <button key={i} type="button" className="rounded-md bg-raised px-1 text-xs hover:bg-brand-soft hover:text-brand-ink" title={`${w.s.toFixed(2)} dtk`} onClick={() => setEdit({ i, v: w.w })}>{w.w}</button>
+        ),
+      )}
     </div>
   );
 }
@@ -195,10 +313,21 @@ export function TextPanel({ clip }: { clip: Clip }) {
           <div className="space-y-2">
             <Toggle checked={wm.enabled && wm.source === 'channel'} onChange={(v) => setWm(v ? { enabled: true, source: 'channel' } : { enabled: false })} label="Logo channel di sudut" />
             <Toggle checked={clip.credit} onChange={(v) => set({ credit: v })} label="Kredit aset tegak di kiri" />
-            <Toggle checked={clip.endtag} onChange={(v) => set({ endtag: v })} label="Endtag di akhir video" hint="Endtag resmi channel masuk dengan transisi di detik terakhir klip. Hanya terlihat di hasil ekspor." />
+            <Toggle checked={clip.endtag} onChange={(v) => set({ endtag: v })} label="Endtag di akhir video" hint="Endtag resmi channel masuk dengan transisi green screen di detik terakhir klip. Putar pratinjau sampai akhir untuk melihatnya. Tidak ikut di mode Potong cepat." />
           </div>
         )}
         <p className="text-xs text-mute">Memilih channel juga mengatur subtitle (putih, per kata), fokus narasumber, dan zoom halus sesuai guideline.</p>
+      </Section>
+
+      <Section title="Judul hook di 3 detik awal">
+        <Toggle
+          checked={!!clip.hookTitle} onChange={(v) => set({ hookTitle: v })} disabled={!clip.hook.trim()}
+          label="Tampilkan judul hook" hint={clip.channel ? 'Huruf Funnel Display di area aman atas, sesuai guideline headline channel.' : 'Teks tebal dengan latar gelap di bagian atas.'}
+        />
+        <Field label="Isi judul hook">
+          <input className="field" value={clip.hook} maxLength={90} placeholder="Tulis judul hook" onChange={(e) => set({ hook: e.target.value, hookTitle: clip.hookTitle || (!clip.hook.trim() && !!e.target.value.trim()) })} />
+        </Field>
+        <p className="text-xs text-mute">Subtitle di 3 detik awal otomatis menghindari judul ini.</p>
       </Section>
 
       <Section
@@ -238,16 +367,19 @@ export function TextPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Waktu dihitung dari awal klip.</p>
       </Section>
 
-      <Section title="Logo di video">
-        <Toggle checked={wm.enabled} onChange={(v) => setWm({ enabled: v })} label="Tampilkan logo" />
+      <Section title="Logo atau watermark">
+        <Toggle checked={wm.enabled} onChange={(v) => setWm({ enabled: v })} label="Tampilkan logo / watermark" />
         {wm.enabled && (
           <div className="space-y-3">
             <Field label="Logo">
               <Seg<typeof wm.source> value={wm.source} onChange={(v) => setWm({ source: v })} options={[
                 ...(clip.channel ? [{ v: 'channel' as const, label: 'Channel' }] : []),
-                { v: 'kumparan-putih', label: 'kumparan putih' }, { v: 'kumparan', label: 'kumparan' }, { v: 'custom', label: 'Unggahan' },
+                { v: 'kumparan-putih', label: 'kumparan putih' }, { v: 'kumparan', label: 'kumparan' }, { v: 'custom', label: 'Unggahan' }, { v: 'teks', label: 'Teks' },
               ]} />
             </Field>
+            {wm.source === 'teks' && (
+              <Field label="Teks watermark"><input className="field" value={wm.text ?? ''} maxLength={40} placeholder="@akunmu" onChange={(e) => setWm({ text: e.target.value })} /></Field>
+            )}
             {wm.source === 'custom' && (
               <>
                 <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} />

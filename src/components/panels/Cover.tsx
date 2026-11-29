@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, ImageIcon, Locate, Sparkles, Wand2 } from 'lucide-react';
 import type { Clip, CoverSettings, CoverTemplate } from '../../types';
-import { toast, useApp, usePlayhead, useSettings } from '../../store';
+import { toast, useApp, usePlayhead, useSettings, chatCred } from '../../store';
 import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
 import { coverOf, coverText, drawCover, ensureFonts, getFrame, getLogo, pickCandidates, renderCoverBlob, type Candidate } from '../../lib/cover';
 import { outputSize } from '../../lib/ffargs';
@@ -10,7 +10,9 @@ import { downloadBlob, fmtTime, slug } from '../../lib/utils';
 
 export default function CoverPanel({ clip }: { clip: Clip }) {
   const { file, project, video, updateClip } = useApp();
-  const { apiKey, model, defaults } = useSettings();
+  const settings = useSettings();
+  const { defaults } = settings;
+  const ai = chatCred(settings);
   const cv = coverOf(clip);
   const set = (p: Partial<CoverSettings>) => updateClip(clip.id, { cover: { ...cv, ...p } });
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -54,7 +56,7 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
   const aiText = async () => {
     if (!project?.transcript) return;
     setAiBusy(true);
-    try { set({ text: await rewriteCoverText(apiKey, model, project.transcript, clip, project.analysis.language || defaults.language) }); }
+    try { set({ text: await rewriteCoverText(ai.cred, ai.model, project.transcript, clip, project.analysis.language || defaults.language) }); }
     catch (e) { toast((e as Error).message, 'error'); }
     setAiBusy(false);
   };
@@ -119,7 +121,7 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
             </Field>
             <div className="grid grid-cols-2 gap-2">
               <button className="btn btn-soft btn-sm" disabled={cv.text === null} onClick={() => set({ text: null })}>Otomatis</button>
-              <button className="btn btn-soft btn-sm" disabled={!apiKey || !project?.transcript || aiBusy} onClick={aiText}><Sparkles size={14} /> {aiBusy ? 'Menulis…' : 'Tulis dengan AI'}</button>
+              <button className="btn btn-soft btn-sm" disabled={!ai.cred.key || !project?.transcript || aiBusy} onClick={aiText}><Sparkles size={14} /> {aiBusy ? 'Menulis…' : 'Tulis dengan AI'}</button>
             </div>
             <Slider label="Ukuran huruf" value={cv.textSize} min={0.6} max={1.4} step={0.02} onChange={(v) => set({ textSize: v })} format={(v) => `${Math.round(v * 100)}%`} />
             <div className="grid grid-cols-2 gap-3">

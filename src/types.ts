@@ -9,6 +9,11 @@ export type ClipKind = 'penting' | 'humor' | 'quote' | 'kontroversial' | 'emosio
 export type FontKey = 'geist' | 'funnel' | 'montserrat' | 'poppins' | 'bebas';
 export type SubPosition = 'atas' | 'tengah' | 'bawah';
 export type Corner = 'ka' | 'ki' | 'ba' | 'bi';
+/** Format klip di pilihan awal: menentukan rasio dan cara mengisi bingkai. */
+export type ClipFormat = 'face' | 'blur' | 'square' | 'feed' | 'landscape' | 'asli';
+/** Titik grafik Most Replayed YouTube: rentang detik dan intensitas 0..1. */
+export interface HeatPoint { s: number; e: number; v: number }
+export interface ClipScores { hook: number; flow: number; value: number }
 
 export interface Word { w: string; s: number; e: number }
 export interface Segment { id: number; s: number; e: number; text: string }
@@ -20,10 +25,14 @@ export interface SubLine { id: string; s: number; e: number; text: string; words
 export interface Part { s: number; e: number }
 
 /** Titik bingkai: mulai detik t (waktu sumber), pusat wajah di (x, y) 0..1. cut = pindah langsung tanpa transisi. */
-export interface FrameKey { t: number; x: number; y: number; cut: boolean }
+export interface FrameKey { t: number; x: number; y: number; cut: boolean; /** indeks bagian klip */ p?: number }
+/** Semua wajah yang terlihat di satu sampel (waktu sumber), tiap wajah [x, y, w, h] dalam 0..1 frame sumber. */
+export interface FaceBoxes { t: number; f: number[][]; /** indeks bagian klip */ p?: number }
 export interface Framing {
   status: 'none' | 'done' | 'failed';
   keys: FrameKey[];
+  /** kotak wajah per sampel, dipakai supaya subtitle tidak menutupi wajah */
+  boxes?: FaceBoxes[];
   /** rentang yang dianalisis, untuk tahu kapan perlu analisis ulang */
   sig: string;
 }
@@ -59,8 +68,10 @@ export interface TextOverlay {
 
 export interface Watermark {
   enabled: boolean;
-  source: 'kumparan' | 'kumparan-putih' | 'custom' | 'channel';
+  source: 'kumparan' | 'kumparan-putih' | 'custom' | 'channel' | 'teks';
   customDataUrl?: string;
+  /** isi watermark teks (source 'teks') */
+  text?: string;
   corner: Corner;
   size: number;        // persen dari lebar video
   opacity: number;     // 0..1
@@ -117,6 +128,16 @@ export interface Clip {
   channel: ChannelId | null;
   endtag: boolean;
   credit: boolean;
+  /** bagi layar atas-bawah otomatis saat dua orang terlihat (format Face 9:16) */
+  split?: boolean;
+  /** tampilkan judul hook di 3 detik awal */
+  hookTitle?: boolean;
+  /** skor Hook · Flow · Value dari AI (0..100) */
+  scores?: ClipScores | null;
+  /** nilai Most Replayed tertinggi di klip (0..1), kalau datanya ada */
+  heat?: number | null;
+  /** klip ini disusun dengan hook 5 detik di depan */
+  hookFront?: boolean;
 }
 
 export interface EnergyData {
@@ -148,6 +169,21 @@ export interface AnalysisOptions {
   kinds: ClipKind[];
   allowJump: boolean;
   channel: ChannelId | null;
+  /** format klip (rasio + bingkai) */
+  format?: ClipFormat;
+  /** bagi layar atas-bawah untuk shot dua orang */
+  split?: boolean;
+  /** permintaan khusus ke AI, misalnya "semua momen dia marah" */
+  focus?: string;
+  /** gabungkan semua momen jadi satu klip */
+  compile?: boolean;
+  /** taruh 5 detik paling klimaks di depan */
+  hookFront?: boolean;
+  /** judul hook gaya AIDA + tampil di 3 detik awal */
+  aida?: boolean;
+  /** link YouTube untuk data Most Replayed */
+  heatUrl?: string;
+  heat?: HeatPoint[] | null;
 }
 
 export const ASPECT_RATIO: Record<Exclude<Aspect, 'asli'>, [number, number]> = {

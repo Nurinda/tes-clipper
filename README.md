@@ -15,6 +15,15 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - Klip lompat: satu klip bisa dirangkai dari beberapa bagian yang berjauhan (misalnya 29:15–29:30 disambung 35:10–35:25), dipilih AI atau ditambah manual di tab Info
 - Mode tanpa AI: klip dipilih dari bagian dengan suara paling hidup
 - Pengaturan durasi target, jumlah klip, jenis tayangan, bahasa, dan channel
+- **Format klip** di pilihan awal: Face 9:16, Blur 9:16, Square 1:1, Feed 4:5, Landscape 16:9, atau rasio asli
+- **Layar terbagi 2 orang** (opsional, format Face): saat dua orang terlihat dalam satu shot, layar dibagi atas-bawah (orang kiri di atas, kanan di bawah) dan subtitle pindah ke garis tengah. Kalau mati, bingkai mengikuti yang bicara seperti biasa
+- **Fokus momen**: minta AI mencari momen tertentu, misalnya "semua momen dia bahas AI"
+- **Mode kompilasi**: semua potongan pendek yang cocok dijahit urut waktu jadi satu klip
+- **Hook 5 detik di depan**: 5 detik paling klimaks ditaruh di awal, lalu disambung cerita sebelum kejadian
+- **Heatmap Most Replayed YouTube**: tempel link YouTube video yang sama, grafik Most Replayed dibaca lewat Netlify Function (`netlify/functions/heatmap.mjs`), digabung dengan penilaian AI, dan digambar di timeline
+- Skor **Hook · Flow · Value** per klip dan **judul hook gaya AIDA** yang tampil di 3 detik awal
+- Transkrip dan pemilihan momen bisa memakai **Groq** (gratis dan cepat) selain OpenAI. Atur di Pengaturan
+- Video AVI dan MKV/MOV yang tidak bisa diputar browser otomatis diubah ke MP4 di perangkat
 
 **Sampul otomatis**
 - Tiap klip otomatis dapat sampul: beberapa frame dinilai dari ketajaman, cahaya, warna, dan wajah (kalau browser mendukung), lalu yang terbaik dipilih
@@ -25,11 +34,16 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 
 **Editor**
 - Timeline dengan gelombang suara, geser titik mulai/selesai, zoom, bagi klip, rapikan jeda
+- Tambah/kurangi awal dan akhir tiap bagian klip ±2, ±5, ±10 detik atau dari posisi video; subtitle ikut menyesuaikan (baris yang sudah disunting tetap)
 - Rasio 9:16, 1:1, 4:5, 16:9, atau asli. Isi bingkai: latar blur, potong (bisa digeser), atau bar hitam
 - Fokus narasumber: wajah dideteksi di browser (MediaPipe), bingkai 9:16 mengikuti orang yang sedang bicara (dilihat dari gerak mulut), bergeser halus saat pembicara berganti dan pindah langsung saat kamera berganti
 - Efek zoom halus per shot (mati / halus 6% / sedang 11%)
 - Subtitle otomatis dari transkrip, bisa disunting. Gaya baru **Dinamis**: putih, huruf kapital, kata muncul satu per satu, ukuran huruf menyesuaikan panjang kalimat, dan posisinya berpindah ke ruang kosong di samping narasumber (bisa diatur per baris). Gaya **Caption**: subtitle kecil di sepertiga bawah dengan kata kunci disorot. Gaya lama (karaoke, kotak, garis tebal, minimal) tetap ada
+- Subtitle tidak menutupi wajah: posisi tiap baris dicek terhadap kotak wajah semua orang di layar (dan judul hook), lalu dipindah ke tempat yang kosong
+- 6 preset caption (ikut guideline channel, atau preset umum kalau tanpa channel) dan preset buatan sendiri
+- Koreksi kata: klik satu kata untuk membetulkan, atau ganti satu kata di semua baris. Waktu kata tetap
 - Teks di layar dengan waktu muncul, posisi, ukuran, warna, dan latar
+- Watermark logo atau teks
 - Branding channel (sementara kumparanTEKNO): logo, kredit aset, endtag resmi dengan transisi green screen, font dan warna sesuai guideline
 - Logo kumparan atau logo unggahan di sudut video
 - Volume, ratakan suara, fade, musik latar, kecepatan 0,5x sampai 2x
@@ -98,7 +112,7 @@ Ganti `USERNAME` dengan akun GitHub-mu. Atau buat repositori kosong di github.co
 2. Pengaturan build sudah terbaca dari `netlify.toml` (perintah `npm run build`, folder `dist`). Tidak perlu diubah.
 3. Klik **Deploy**. Selesai.
 
-Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
+Tidak ada variabel lingkungan yang perlu diisi. Netlify Function untuk heatmap (`netlify/functions/heatmap.mjs`) ikut ter-deploy otomatis. API key OpenAI/Groq dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
 
 ## Pakai pertama kali
 
@@ -109,7 +123,10 @@ Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI dimasukkan sendir
 ## Hal yang perlu diketahui
 
 - **Kecepatan render.** ffmpeg di browser berjalan di satu thread, jadi render lengkap lebih lambat dari aplikasi desktop. Klip 60 detik di 720p dengan kualitas Cepat biasanya butuh beberapa menit, tergantung komputer. "Potong cepat" selesai dalam hitungan detik.
-- **Format video.** Video harus bisa diputar browser (MP4/H.264, WebM, sebagian MOV). Kalau gagal dibuka, ekspor ulang ke MP4 dulu.
+- **Format video.** MP4/H.264 dan WebM langsung dibuka. AVI, MKV, atau MOV yang tidak bisa diputar browser diubah dulu ke MP4 di perangkat (bisa beberapa menit untuk video panjang).
+- **Link video.** Aplikasi web tidak bisa mengunduh video dari YouTube/TikTok/Instagram (itu butuh yt-dlp di komputer). Link YouTube dipakai untuk membaca grafik Most Replayed, videonya tetap dipilih dari file.
+- **Heatmap** hanya jalan di situs yang di-deploy di Netlify (butuh Netlify Function), dan hanya untuk video yang sudah punya grafik Most Replayed. Kalau YouTube menolak permintaan dari server Netlify, analisis tetap jalan tanpa heatmap.
+- **Transkrip offline** (Faster-Whisper) tidak tersedia di aplikasi web. Pakai Groq Whisper untuk transkrip gratis yang cepat.
 - **Video sangat besar.** File dibaca langsung dari disk tanpa disalin ke memori, jadi file besar tetap bisa diproses. Hanya audio yang diekstrak. Video berdurasi berjam-jam akan makin lama dianalisis.
 - **Biaya.** Transkripsi Whisper sekitar US$0,006 per menit audio. Biaya model GPT tergantung model yang dipilih. Semua dibebankan ke akun OpenAI pemilik API key.
 - **Keamanan key.** Karena aplikasi ini berjalan sepenuhnya di browser, key tersimpan di localStorage perangkat pengguna. Jangan membagikan key milikmu ke orang lain, dan jangan isi key di komputer umum.
