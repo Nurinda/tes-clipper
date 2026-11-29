@@ -21,7 +21,6 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - **Mode kompilasi**: semua potongan pendek yang cocok dijahit urut waktu jadi satu klip
 - **Hook di depan**: momen paling klimaks ditaruh di awal (berhenti di akhir kalimat, sekitar 3–8 detik), lalu disambung cerita sebelum kejadian. Bisa dipasang/dilepas per klip di editor
 - Skor **Hook · Flow · Value** per klip dan **judul hook gaya AIDA** yang tampil di 3 detik awal
-- Transkrip dan pemilihan momen bisa memakai **Groq** (gratis dan cepat) selain OpenAI. Atur di Pengaturan
 - Video AVI dan MKV/MOV yang tidak bisa diputar browser otomatis diubah ke MP4 di perangkat
 
 **Sampul otomatis**
@@ -30,6 +29,18 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - Teks sampul bisa ditulis dengan AI, frame bisa diganti manual
 - Unduh JPG atau PNG, atau ikut masuk ke ZIP hasil ekspor
 - "Samakan gaya ke semua klip" menyalin rasio, subtitle, logo, warna, dan sampul ke klip lain
+
+**Template video siap pakai (tab Template)**
+- Lima template seperti template CapCut: **Berita Tegas**, **Receh Ngakak**, **Quote Sinematik**, **Cerita Haru**, **Tips Cepat**
+- Sekali klik mengatur gaya subtitle, efek, transisi, zoom, warna, fade, bar progres, dan judul hook
+- Efek disusun dari isi klip (pertanyaan, angka, tawa, kalimat penting), jadi tiap klip hasilnya berbeda
+- Template diurutkan dari yang paling cocok dengan jenis momen dan isi transkrip, yang teratas diberi tanda "Cocok untuk klip ini"
+- **Editan awal** selalu bisa dipilih untuk kembali ke tampilan sebelum template dipakai
+- "Samakan gaya ke semua klip" ikut memasang template yang sama, disusun ulang dari isi tiap klip
+
+**Tampilan yang mudah dipahami**
+- Pilihan awal dibagi 4 langkah bernomor (cara memilih momen, isi video, bentuk hasil, pembuka dan alur cerita), masing-masing dengan keterangan
+- Semua 10 tab editor terlihat sekaligus, tiap tab punya keterangan singkat fungsinya, dan tiap bagian di dalamnya diberi penjelasan
 
 **Editor**
 - Timeline dengan gelombang suara, geser titik mulai/selesai, zoom, bagi klip, rapikan jeda
@@ -114,7 +125,7 @@ Ganti `USERNAME` dengan akun GitHub-mu. Atau buat repositori kosong di github.co
 2. Pengaturan build sudah terbaca dari `netlify.toml` (perintah `npm run build`, folder `dist`). Tidak perlu diubah.
 3. Klik **Deploy**. Selesai.
 
-Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI/Groq dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
+Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
 
 ## Pakai pertama kali
 
@@ -127,7 +138,6 @@ Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI/Groq dimasukkan s
 - **Kecepatan render.** ffmpeg di browser berjalan di satu thread, jadi render lengkap lebih lambat dari aplikasi desktop. Klip 60 detik di 720p dengan kualitas Cepat biasanya butuh beberapa menit, tergantung komputer. "Potong cepat" selesai dalam hitungan detik.
 - **Format video.** MP4/H.264 dan WebM langsung dibuka. AVI, MKV, atau MOV yang tidak bisa diputar browser diubah dulu ke MP4 di perangkat (bisa beberapa menit untuk video panjang).
 - **Link video.** Aplikasi web tidak bisa mengunduh video dari YouTube/TikTok/Instagram (itu butuh yt-dlp di komputer), jadi video dipilih dari file.
-- **Transkrip offline** (Faster-Whisper) tidak tersedia di aplikasi web. Pakai Groq Whisper untuk transkrip gratis yang cepat.
 - **Video sangat besar.** File dibaca langsung dari disk tanpa disalin ke memori, jadi file besar tetap bisa diproses. Hanya audio yang diekstrak. Video berdurasi berjam-jam akan makin lama dianalisis.
 - **Biaya.** Transkripsi Whisper sekitar US$0,006 per menit audio. Biaya model GPT tergantung model yang dipilih. Semua dibebankan ke akun OpenAI pemilik API key.
 - **Keamanan key.** Karena aplikasi ini berjalan sepenuhnya di browser, key tersimpan di localStorage perangkat pengguna. Jangan membagikan key milikmu ke orang lain, dan jangan isi key di komputer umum.

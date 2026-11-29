@@ -3,13 +3,14 @@ import { persist } from 'zustand/middleware';
 import type { Aspect, AnalysisOptions, ChannelId, Clip, ClipFormat, ClipKind, ContentStyle, Fit, Project } from './types';
 import { analyzeVideo, STEP_LABELS, type StepId, type StepState } from './lib/analyze';
 import { formatDefaults, makeClip, migrateClip } from './lib/clipDefaults';
-import { cred, type Cred, type Provider } from './lib/openai';
+import { cred, type Cred } from './lib/openai';
 import type { CaptionPreset } from './lib/presets';
 import { channelPatch } from './lib/channels';
 import { analyzeFraming, dropEmptyShots, framingFresh } from './lib/framing';
 import { outDuration } from './lib/segments';
 import { coverOf, pickCandidates } from './lib/cover';
 import { regenSubs } from './lib/subtitles';
+import { applyTemplate } from './lib/templates';
 import { exportOne, zipResults, type ExportResult } from './lib/exporter';
 import type { ExportOptions } from './lib/ffargs';
 import { cancelFFmpeg } from './lib/ffmpeg';
@@ -26,12 +27,6 @@ export interface Settings {
   model: string;
   models: string[];
   transcribeModel: string;
-  /** key Groq (gratis, untuk transkrip cepat dan/atau memilih momen) */
-  groqKey?: string;
-  sttProvider?: Provider;
-  chatProvider?: Provider;
-  groqModel?: string;
-  groqSttModel?: string;
   /** preset caption buatan sendiri */
   capPresets?: CaptionPreset[];
   theme: 'terang' | 'gelap';
@@ -67,11 +62,6 @@ export const useSettings = create<SettingsStore>()(
       model: 'gpt-5.5',
       models: [],
       transcribeModel: 'whisper-1',
-      groqKey: '',
-      sttProvider: 'openai',
-      chatProvider: 'openai',
-      groqModel: 'llama-3.3-70b-versatile',
-      groqSttModel: 'whisper-large-v3-turbo',
       capPresets: [],
       theme: prefersDark ? 'gelap' : 'terang',
       saveCopy: true,
@@ -85,16 +75,10 @@ export const useSettings = create<SettingsStore>()(
 
 /** Kredensial AI yang sedang dipakai. */
 export function chatCred(s: Settings = useSettings.getState()): { cred: Cred; model: string } {
-  const p = s.chatProvider ?? 'openai';
-  return p === 'groq'
-    ? { cred: cred('groq', (s.groqKey || '').trim()), model: s.groqModel || 'llama-3.3-70b-versatile' }
-    : { cred: cred('openai', s.apiKey.trim()), model: s.model };
+  return { cred: cred('openai', s.apiKey.trim()), model: s.model };
 }
 export function sttCred(s: Settings = useSettings.getState()): { cred: Cred; model: string } {
-  const p = s.sttProvider ?? 'openai';
-  return p === 'groq'
-    ? { cred: cred('groq', (s.groqKey || '').trim()), model: s.groqSttModel || 'whisper-large-v3-turbo' }
-    : { cred: cred('openai', s.apiKey.trim()), model: s.transcribeModel };
+  return { cred: cred('openai', s.apiKey.trim()), model: s.transcribeModel };
 }
 /** Semua key yang dibutuhkan untuk analisis AI sudah diisi? */
 export const aiReady = (s: Settings) => !!chatCred(s).cred.key && !!sttCred(s).cred.key;
@@ -566,7 +550,7 @@ export const useApp = create<AppState>((set, get) => ({
         subs = regenSubs(project.transcript, { ...c, subs: { ...subs, maxWords: src.subs.maxWords } });
       }
       const cc = coverOf(c);
-      return {
+      const out: Clip = {
         ...c,
         aspect: src.aspect, fit: src.fit,
         brightness: src.brightness, contrast: src.contrast, saturation: src.saturation,
@@ -576,6 +560,10 @@ export const useApp = create<AppState>((set, get) => ({
         zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit, split: src.split, progress: src.progress, transition: src.transition, skipEmpty: src.skipEmpty, hookTitle: src.hookTitle && !!c.hook.trim(),
         cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize },
       };
+      // template disusun ulang dari isi tiap klip, bukan disalin mentah
+      if (src.template) return { ...out, ...applyTemplate(out, src.template, project.transcript ?? null) };
+      if (c.template) return { ...out, template: null, lookOrig: null };
+      return out;
     });
     set({ project: { ...project, clips } });
     toast(`Gaya dari klip ini sudah diterapkan ke ${clips.length - 1} klip lain.`, 'ok');

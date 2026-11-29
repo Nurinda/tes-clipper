@@ -73,7 +73,7 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Pratinjau sampul">
+      <Section desc="Tampilan sampul di feed sebelum video diputar." title="Pratinjau sampul">
         <div className="flex justify-center">
           <canvas ref={canvas} style={{ width: pw, height: ph }} className="rounded-2xl bg-raised shadow ring-1 ring-line" aria-label="Pratinjau sampul" />
         </div>
@@ -84,7 +84,7 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Ukuran {W}×{H}. Sampul ini ikut masuk ke hasil ekspor kalau opsi sampul dinyalakan.</p>
       </Section>
 
-      <Section title="Pilih frame" aside={cv.time !== null ? <span className="text-xs font-bold tabular-nums text-mute">{fmtTime(cv.time, true)}</span> : undefined}>
+      <Section desc="Pilih gambar dari video, sebaiknya saat wajah narasumber terlihat jelas." title="Pilih frame" aside={cv.time !== null ? <span className="text-xs font-bold tabular-nums text-mute">{fmtTime(cv.time, true)}</span> : undefined}>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn btn-soft btn-sm" disabled={busy} onClick={find}><Wand2 size={14} /> {busy ? 'Mencari…' : 'Cari frame terbaik'}</button>
           <button className="btn btn-soft btn-sm" onClick={() => set({ time: Math.min(clip.end, Math.max(clip.start, usePlayhead.getState().t)) })}><Locate size={14} /> Pakai playhead</button>
@@ -108,7 +108,7 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
         <Slider label="Geser bingkai tegak" value={cv.focusY} min={0} max={1} step={0.01} onChange={(v) => set({ focusY: v })} format={(v) => `${Math.round(v * 100)}%`} />
       </Section>
 
-      <Section title="Teks dan gaya">
+      <Section desc="Judul singkat di sampul, warna, dan logo." title="Teks dan gaya">
         <Field label="Template">
           <Seg<CoverTemplate> value={cv.template} onChange={(v) => set({ template: v })} options={[
             { v: 'bawah', label: 'Judul bawah' }, { v: 'kotak', label: 'Kotak teal' }, { v: 'minimal', label: 'Tanpa teks' },

@@ -5,7 +5,7 @@ import { CHANNEL_LIST, channelPatch } from '../../lib/channels';
 import { toast, useApp, usePlayhead, useSettings } from '../../store';
 import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
 import { FONT_FILES, regenSubs, replaceWordEverywhere, updateLineText } from '../../lib/subtitles';
-import { builtinPresets, presetOf, sameLook, type CaptionPreset } from '../../lib/presets';
+import { builtinPresets, presetOf, sameLook, subsWithPreset, type CaptionPreset } from '../../lib/presets';
 import { fmtTime, uid } from '../../lib/utils';
 import { seek } from '../../lib/player';
 import { partsOf } from '../../lib/segments';
@@ -39,12 +39,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
   // preset gaya caption
   const { capPresets = [], set: setSettings } = useSettings();
   const presets = builtinPresets(clip.channel);
-  const applyPreset = (p: CaptionPreset) => {
-    const look = { style: p.style, font: p.font, size: p.size, color: p.color, hlColor: p.hlColor, uppercase: p.uppercase, placement: p.placement, position: p.position };
-    if (tr && !subs.edited && p.maxWords !== subs.maxWords) {
-      updateClip(clip.id, { subs: { ...regenSubs(tr, { ...clip, subs: { ...subs, maxWords: p.maxWords } }), ...look, maxWords: p.maxWords, enabled: true } });
-    } else set({ ...look, maxWords: subs.edited ? subs.maxWords : p.maxWords, enabled: subs.enabled || subs.lines.length > 0 });
-  };
+  const applyPreset = (p: CaptionPreset) => updateClip(clip.id, { subs: subsWithPreset(clip, p, tr) });
   const [naming, setNaming] = useState<string | null>(null);
   const savePreset = () => {
     const name = (naming ?? '').trim();
@@ -77,7 +72,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Subtitle">
+      <Section desc="Teks ucapan narasumber yang muncul per kata di layar." title="Subtitle">
         <Toggle
           checked={subs.enabled} label="Tampilkan subtitle"
           onChange={(v) => {
@@ -93,7 +88,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         )}
       </Section>
 
-      <Section title={clip.channel ? 'Preset caption (guideline channel)' : 'Preset caption'}>
+      <Section desc="Gaya caption siap pakai. Sekali klik mengganti font, warna, dan cara kata muncul." title={clip.channel ? 'Preset caption (guideline channel)' : 'Preset caption'}>
         <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Preset caption">
           {[...presets, ...capPresets].map((p) => {
             const on = sameLook(subs, p);
@@ -132,7 +127,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         )}
       </Section>
 
-      <Section title="Tampilan">
+      <Section desc="Atur font, ukuran, warna sorotan, posisi, dan huruf kapital." title="Tampilan">
         <Field label="Gaya">
           <div className="grid grid-cols-3 gap-1.5">
             {STYLES.map((o) => (
@@ -176,7 +171,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
       </Section>
 
       <Section
-        title={`Teks subtitle (${visible.length})`}
+        title={`Teks subtitle (${visible.length})`} desc="Periksa dan perbaiki kata yang salah dengar. Klik baris untuk lompat ke detiknya."
         aside={
           <div className="flex gap-1">
             <button className="icon-btn" aria-label="Tambah baris" onClick={addLine}><Plus size={16} /></button>
@@ -302,7 +297,7 @@ export function TextPanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Branding channel">
+      <Section desc="Logo, warna, dan endtag resmi channel sesuai guideline." title="Branding channel">
         <Field label="Channel">
           <select className="field" value={clip.channel ?? ''} onChange={(e) => chooseChannel((e.target.value || null) as ChannelId | null)}>
             <option value="">Tanpa channel</option>
@@ -319,7 +314,7 @@ export function TextPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Memilih channel juga mengatur subtitle (putih, per kata), fokus narasumber, dan zoom halus sesuai guideline.</p>
       </Section>
 
-      <Section title="Judul hook di 3 detik awal">
+      <Section desc="Judul besar yang muncul di awal untuk memancing penonton menonton sampai habis." title="Judul hook di 3 detik awal">
         <Toggle
           checked={!!clip.hookTitle} onChange={(v) => set({ hookTitle: v })} disabled={!clip.hook.trim()}
           label="Tampilkan judul hook" hint={clip.channel ? 'Huruf Funnel Display di area aman atas, sesuai guideline headline channel.' : 'Teks tebal dengan latar gelap di bagian atas.'}
@@ -331,7 +326,7 @@ export function TextPanel({ clip }: { clip: Clip }) {
       </Section>
 
       <Section
-        title="Teks di layar"
+        title="Teks di layar" desc="Teks bebas yang muncul di detik tertentu, misalnya nama narasumber atau poin penting."
         aside={<button className="btn btn-soft btn-sm" onClick={() => addOv('Tulis teks di sini')}><Plus size={14} /> Tambah</button>}
       >
         {clip.hook && !clip.overlays.some((o) => o.text === clip.hook) && (
@@ -367,7 +362,7 @@ export function TextPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Waktu dihitung dari awal klip.</p>
       </Section>
 
-      <Section title="Logo atau watermark">
+      <Section desc="Tanda kepemilikan di pojok video supaya klip tidak dicomot tanpa kredit." title="Logo atau watermark">
         <Toggle checked={wm.enabled} onChange={(v) => setWm({ enabled: v })} label="Tampilkan logo / watermark" />
         {wm.enabled && (
           <div className="space-y-3">

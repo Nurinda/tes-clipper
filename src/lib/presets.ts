@@ -1,4 +1,6 @@
-import type { ChannelId, FontKey, Placement, SubPosition, SubSettings, SubStyleName } from '../types';
+import type { ChannelId, FontKey, Placement, SubPosition, SubSettings, SubStyleName, Transcript } from '../types';
+import type { Clip } from '../types';
+import { regenSubs } from './subtitles';
 
 /** Preset gaya caption: kumpulan pengaturan tampilan subtitle (tanpa isi teks). */
 export interface CaptionPreset {
@@ -54,3 +56,16 @@ export function sameLook(subs: SubSettings, p: CaptionPreset): boolean {
     && subs.uppercase === p.uppercase && subs.placement === p.placement && subs.maxWords === p.maxWords
     && (subs.style !== 'karaoke' && subs.style !== 'caption' ? true : subs.hlColor.toUpperCase() === p.hlColor.toUpperCase());
 }
+
+/** Subtitle baru setelah preset dipakai (baris dibuat ulang kalau jumlah kata per baris berubah dan belum disunting). */
+export function subsWithPreset(clip: Clip, p: CaptionPreset, tr: Transcript | null): SubSettings {
+  const subs = clip.subs;
+  const look = { style: p.style, font: p.font, size: p.size, color: p.color, hlColor: p.hlColor, uppercase: p.uppercase, placement: p.placement, position: p.position };
+  if (tr && !subs.edited && p.maxWords !== subs.maxWords) {
+    return { ...regenSubs(tr, { ...clip, subs: { ...subs, maxWords: p.maxWords } }), ...look, maxWords: p.maxWords, enabled: true };
+  }
+  return { ...subs, ...look, maxWords: subs.edited ? subs.maxWords : p.maxWords, enabled: subs.enabled || subs.lines.length > 0 };
+}
+
+export const presetById = (id: string, channel: ChannelId | null): CaptionPreset =>
+  builtinPresets(channel).find((p) => p.id === id) ?? builtinPresets(channel)[0];

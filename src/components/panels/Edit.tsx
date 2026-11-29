@@ -123,7 +123,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Hook di depan">
+      <Section desc="Potongan paling menarik diputar duluan supaya penonton tidak langsung scroll. Matikan kalau ingin klip berjalan urut." title="Hook di depan">
         <Toggle
           checked={!!clip.hookFront} onChange={toggleHook}
           label="Pasang hook di awal klip"
@@ -133,7 +133,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
         />
       </Section>
 
-      <Section title="Waktu klip">
+      <Section desc="Atur detik mulai dan selesai. Tombol ±2/5/10 menggeser ujung potongan dengan cepat." title="Waktu klip">
         {partsOf(clip).map((p, i) => (
           <PartEditor
             key={i} p={p} max={project?.duration ?? p.e}
@@ -153,7 +153,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
       </Section>
 
       <Section
-        title="Judul dan deskripsi"
+        title="Judul dan deskripsi" desc="Teks untuk kolom judul dan caption saat unggah ke TikTok, Reels, atau Shorts."
         aside={
           <div className="flex gap-1">
             <button className="icon-btn" onClick={copy} aria-label="Salin judul, deskripsi, dan tagar"><Copy size={16} /></button>
@@ -175,17 +175,17 @@ export function InfoPanel({ clip }: { clip: Clip }) {
         <button className="btn btn-soft btn-sm w-full" disabled={!canAi || busy} onClick={rewrite}>
           <Sparkles size={15} /> {busy ? 'Menulis ulang…' : 'Tulis ulang dengan AI'}
         </button>
-        {!canAi && <p className="text-xs text-mute">Butuh API key (OpenAI atau Groq) dan proyek yang dianalisis dengan transkrip.</p>}
+        {!canAi && <p className="text-xs text-mute">Butuh API key OpenAI dan proyek yang dianalisis dengan transkrip.</p>}
       </Section>
 
-      <Section title="Kenapa klip ini dipilih">
+      <Section desc="Alasan AI memilih bagian ini dan skor perkiraan seberapa menarik klipnya." title="Kenapa klip ini dipilih">
         <div className="flex flex-wrap gap-2">
           <span className="chip">Skor {clip.score}</span>
           {clip.scoreAi !== null && <span className="chip">Penilaian AI {clip.scoreAi}</span>}
           <span className="chip">Energi suara {clip.scoreEnergy}</span>
           {clip.category && <span className="chip">{KIND_LABEL[clip.category]}</span>}
           {clip.heat != null && <span className="chip">Most Replayed {Math.round(clip.heat * 100)}%</span>}
-          {clip.hookFront && <span className="chip">Hook 5 dtk di depan</span>}
+          {clip.hookFront && <span className="chip">Hook di depan</span>}
         </div>
         {clip.scores && (
           <div className="grid grid-cols-3 gap-2" aria-label="Skor Hook, Flow, Value">
@@ -228,7 +228,7 @@ export function FramePanel({ clip }: { clip: Clip }) {
   const fresh = framingFresh(clip);
   return (
     <div>
-      <Section title="Rasio video">
+      <Section desc="Ukuran layar hasil akhir. 9:16 untuk TikTok, Reels, dan Shorts." title="Rasio video">
         <div className="grid grid-cols-5 gap-1.5">
           {ASPECTS.map((a) => (
             <button
@@ -274,7 +274,7 @@ export function FramePanel({ clip }: { clip: Clip }) {
       </Section>
 
       {clip.fit === 'fokus' && (
-        <Section title="Shot tanpa orang">
+        <Section desc="Buang bagian video yang tidak menampilkan narasumber, misalnya layar kosong atau b-roll." title="Shot tanpa orang">
           <Toggle
             checked={!!clip.skipEmpty}
             onChange={(v) => {
@@ -292,7 +292,7 @@ export function FramePanel({ clip }: { clip: Clip }) {
       )}
 
       {clip.aspect === '9:16' && clip.fit === 'fokus' && (
-        <Section title="Layar terbagi 2 orang">
+        <Section desc="Saat dua orang bicara bergantian, tampilkan keduanya atas dan bawah." title="Layar terbagi 2 orang">
           <Toggle
             checked={!!clip.split} onChange={(v) => set({ split: v })}
             label="Bagi layar atas-bawah saat dua orang terlihat"
@@ -305,12 +305,12 @@ export function FramePanel({ clip }: { clip: Clip }) {
 
       <p className="pt-3 text-xs text-mute">Zoom halus, efek zoom/goyang/kilat, dan transisi ada di tab Efek.</p>
 
-      <Section title="Kecepatan">
+      <Section desc="Percepat atau perlambat seluruh klip." title="Kecepatan">
         <Seg<number> value={clip.speed} onChange={(v) => set({ speed: v })} options={[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ v, label: `${v}x` }))} />
         <p className="text-xs text-mute">Subtitle dan teks ikut menyesuaikan.</p>
       </Section>
 
-      <Section title="Warna">
+      <Section desc="Terang, kontras, dan saturasi gambar." title="Warna">
         <div className="flex flex-wrap gap-1.5">
           {LOOKS.map((l) => (
             <button
@@ -342,15 +342,15 @@ export function AudioPanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Suara video">
+      <Section desc="Volume suara asli dan penyamaan volume supaya tidak naik turun." title="Suara video">
         <Slider label="Volume" value={clip.volume} min={0} max={2} step={0.05} onChange={(v) => set({ volume: v })} format={(v) => `${Math.round(v * 100)}%`} hint="Di atas 100% hanya terdengar pada hasil ekspor, bukan di pratinjau." />
         <Toggle checked={clip.normalize} onChange={(v) => set({ normalize: v })} label="Ratakan volume suara" hint="Membantu kalau pembicara kadang pelan, kadang keras." />
       </Section>
-      <Section title="Fade">
+      <Section desc="Suara dan gambar masuk atau keluar perlahan di awal dan akhir klip." title="Fade">
         <Slider label="Masuk perlahan (suara dan gambar)" value={clip.fadeIn} min={0} max={3} step={0.1} onChange={(v) => set({ fadeIn: v })} format={(v) => `${v.toFixed(1)} dtk`} />
         <Slider label="Keluar perlahan" value={clip.fadeOut} min={0} max={3} step={0.1} onChange={(v) => set({ fadeOut: v })} format={(v) => `${v.toFixed(1)} dtk`} />
       </Section>
-      <Section title="Musik latar">
+      <Section desc="Tambahkan musik pelan di belakang suara narasumber." title="Musik latar">
         {clip.musicName ? (
           <div className="space-y-3">
             <div className="flex items-center gap-2 rounded-2xl bg-raised px-3 py-2 text-sm font-bold">

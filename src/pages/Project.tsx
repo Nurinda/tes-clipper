@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, AudioLines, Copy, FileVideo, Film, Frame, Info, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward,
-  Subtitles, Trash2, Type, Undo2, Wand2, Download, ScrollText, Image as ImageIcon, Palette, Sparkles,
+  Subtitles, Trash2, Type, Undo2, Wand2, Download, ScrollText, Image as ImageIcon, Palette, Sparkles, LayoutTemplate,
 } from 'lucide-react';
 import { useApp, usePlayhead, useSettings } from '../store';
 import type { Clip } from '../types';
@@ -13,6 +13,7 @@ import TranscriptPanel from '../components/panels/Transcript';
 import ExportPanel from '../components/panels/Export';
 import EffectsPanel from '../components/panels/Effects';
 import CoverPanel from '../components/panels/Cover';
+import TemplatePanel from '../components/panels/Template';
 import CoverThumb from '../components/CoverThumb';
 import { Seg } from '../components/ui';
 import { fmtDur, fmtTime } from '../lib/utils';
@@ -22,17 +23,18 @@ import { framingFresh, framingSig } from '../lib/framing';
 import { outDuration, partsOf, srcToOut } from '../lib/segments';
 import { KIND_SHORT } from '../lib/channels';
 
-type Tab = 'info' | 'sampul' | 'bingkai' | 'efek' | 'subtitle' | 'teks' | 'audio' | 'transkrip' | 'ekspor';
-const TABS: { id: Tab; label: string; icon: typeof Info }[] = [
-  { id: 'info', label: 'Info', icon: Info },
-  { id: 'sampul', label: 'Sampul', icon: ImageIcon },
-  { id: 'bingkai', label: 'Bingkai', icon: Frame },
-  { id: 'efek', label: 'Efek', icon: Sparkles },
-  { id: 'subtitle', label: 'Subtitle', icon: Subtitles },
-  { id: 'teks', label: 'Teks', icon: Type },
-  { id: 'audio', label: 'Audio', icon: AudioLines },
-  { id: 'transkrip', label: 'Transkrip', icon: ScrollText },
-  { id: 'ekspor', label: 'Ekspor', icon: Download },
+type Tab = 'info' | 'template' | 'sampul' | 'bingkai' | 'efek' | 'subtitle' | 'teks' | 'audio' | 'transkrip' | 'ekspor';
+const TABS: { id: Tab; label: string; icon: typeof Info; intro: string }[] = [
+  { id: 'info', label: 'Info', icon: Info, intro: 'Judul, caption, dan hashtag untuk diunggah. Atur juga hook pembuka dan potong ulang awal atau akhir klip.' },
+  { id: 'template', label: 'Template', icon: LayoutTemplate, intro: 'Template siap pakai seperti di CapCut. Sekali klik mengatur subtitle, efek, transisi, dan warna sesuai isi klip.' },
+  { id: 'sampul', label: 'Sampul', icon: ImageIcon, intro: 'Gambar sampul (thumbnail) yang tampil sebelum video diputar. Pilih frame dan tulis judul di atasnya.' },
+  { id: 'bingkai', label: 'Bingkai', icon: Frame, intro: 'Ukuran layar (9:16, 1:1, 16:9), cara memotong gambar supaya narasumber tetap di tengah, layar terbagi untuk 2 orang, kecepatan, dan warna.' },
+  { id: 'efek', label: 'Efek', icon: Sparkles, intro: 'Zoom, goyang, kilat, hitam putih di detik tertentu, plus transisi antarbagian dan bar progres.' },
+  { id: 'subtitle', label: 'Subtitle', icon: Subtitles, intro: 'Teks ucapan yang muncul per kata. Pilih gaya, ukuran, warna sorotan, dan perbaiki kata yang salah dengar.' },
+  { id: 'teks', label: 'Teks', icon: Type, intro: 'Teks tambahan di atas video: branding channel, judul hook, teks bebas, dan watermark.' },
+  { id: 'audio', label: 'Audio', icon: AudioLines, intro: 'Volume suara asli, penyamaan volume, fade di awal dan akhir, serta musik latar.' },
+  { id: 'transkrip', label: 'Transkrip', icon: ScrollText, intro: 'Seluruh ucapan di klip. Klik kalimat untuk lompat ke detik itu, atau pakai untuk memotong klip.' },
+  { id: 'ekspor', label: 'Ekspor', icon: Download, intro: 'Simpan klip jadi file MP4 siap unggah, satu per satu atau semua sekaligus.' },
 ];
 
 function scoreTone(s: number) {
@@ -235,19 +237,21 @@ export default function ProjectPage() {
         {/* ---------- panel kanan ---------- */}
         <aside className="order-3">
           <div className="card lg:sticky lg:top-[72px]">
-            <div role="tablist" aria-label="Pengaturan klip" className="scroll-thin flex gap-1 overflow-x-auto border-b border-line p-2">
+            <div role="tablist" aria-label="Pengaturan klip" className="grid grid-cols-5 gap-1 border-b border-line p-2">
               {TABS.map((x) => (
                 <button
-                  key={x.id} role="tab" aria-selected={tab === x.id} onClick={() => setTab(x.id)}
-                  className={`btn btn-sm shrink-0 ${tab === x.id ? 'btn-primary' : 'btn-ghost'}`}
+                  key={x.id} role="tab" aria-selected={tab === x.id} onClick={() => setTab(x.id)} title={x.intro}
+                  className={`flex flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-bold transition ${tab === x.id ? 'bg-primary text-primary-ink' : 'text-mute hover:bg-raised hover:text-ink'}`}
                 >
-                  <x.icon size={14} /> {x.label}
+                  <x.icon size={16} /> {x.label}
                 </button>
               ))}
             </div>
-            <div className="scroll-thin max-h-[calc(100vh-190px)] overflow-y-auto px-4 lg:min-h-[400px]">
+            <div className="scroll-thin max-h-[calc(100vh-230px)] overflow-y-auto px-4 lg:min-h-[400px]">
               {clip ? (
                 <>
+                  <p className="mt-3 rounded-xl bg-raised px-3 py-2 text-xs leading-relaxed text-mute" data-testid="tab-intro">{TABS.find((x) => x.id === tab)?.intro}</p>
+                  {tab === 'template' && <TemplatePanel clip={clip} />}
                   {tab === 'info' && <InfoPanel clip={clip} />}
                   {tab === 'sampul' && <CoverPanel clip={clip} />}
                   {tab === 'bingkai' && <FramePanel clip={clip} />}

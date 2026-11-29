@@ -65,12 +65,15 @@ export function Field(p: { label: string; children: ReactNode; hint?: string }) 
   );
 }
 
-export function Section(p: { title: string; children: ReactNode; aside?: ReactNode }) {
+export function Section(p: { title: string; children: ReactNode; aside?: ReactNode; desc?: ReactNode }) {
   return (
     <section className="space-y-3 border-b border-line py-4 last:border-0">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-extrabold">{p.title}</h3>
-        {p.aside}
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold">{p.title}</h3>
+          {p.aside}
+        </div>
+        {p.desc && <p className="mt-0.5 text-xs leading-relaxed text-mute">{p.desc}</p>}
       </div>
       {p.children}
     </section>

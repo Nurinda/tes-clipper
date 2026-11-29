@@ -1,11 +1,10 @@
 import type { Segment, Word } from '../types';
 import { sleep } from './utils';
 
-/** Penyedia AI yang kompatibel dengan API OpenAI. Groq memakai format yang sama. */
+/** Alamat dan nama penyedia AI (OpenAI). */
 export interface Cred { key: string; base: string; name: string }
 export const PROVIDERS = {
   openai: { base: 'https://api.openai.com/v1', name: 'OpenAI' },
-  groq: { base: 'https://api.groq.com/openai/v1', name: 'Groq' },
 } as const;
 export type Provider = keyof typeof PROVIDERS;
 export const cred = (p: Provider, key: string): Cred => ({ key, ...PROVIDERS[p] });
@@ -17,7 +16,7 @@ export class ApiError extends Error {
 }
 
 function friendly(status: number, msg: string, name = 'OpenAI'): string {
-  const site = name === 'Groq' ? 'console.groq.com' : 'platform.openai.com';
+  const site = 'platform.openai.com';
   if (status === 401) return `API key ditolak ${name}. Cek lagi key-nya di Pengaturan.`;
   if (status === 403) return `Akun ${name} kamu belum punya akses ke model ini. Coba pilih model lain di Pengaturan.`;
   if (status === 404) return 'Model tidak ditemukan di akunmu. Pilih model lain di Pengaturan.';
@@ -43,7 +42,7 @@ async function request(path: string, k: string | Cred, init: RequestInit, signal
       const retry = res.status === 429 || res.status >= 500;
       // 429 karena kuota habis tidak akan membaik kalau diulang
       const quota = /quota|billing/i.test(msg);
-      if (retry && !quota && i < tries - 1) { await sleep((c.name === 'Groq' && res.status === 429 ? 4000 : 1500) * (i + 1)); continue; }
+      if (retry && !quota && i < tries - 1) { await sleep(1500 * (i + 1)); continue; }
       throw new ApiError(friendly(res.status, msg, c.name), res.status);
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e;

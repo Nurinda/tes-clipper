@@ -154,6 +154,10 @@ export interface Clip {
   transition?: Transition;
   /** buang shot yang tidak ada orangnya */
   skipEmpty?: boolean;
+  /** template video yang sedang dipakai */
+  template?: 'berita' | 'receh' | 'quote' | 'haru' | 'tips' | null;
+  /** tampilan sebelum template dipakai ("Editan awal") */
+  lookOrig?: Pick<Clip, 'subs' | 'effects' | 'transition' | 'zoom' | 'progress' | 'hookTitle' | 'brightness' | 'contrast' | 'saturation' | 'fadeIn' | 'fadeOut'> | null;
   /** rentang sebelum shot kosong dibuang */
   emptyOrig?: { start: number; end: number; extra: Part[] } | null;
 }

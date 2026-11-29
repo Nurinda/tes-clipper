@@ -33,7 +33,7 @@ export default function EffectsPanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Efek otomatis">
+      <Section desc="AI menaruh efek di momen yang pas tanpa perlu diatur satu per satu." title="Efek otomatis">
         <div className="flex gap-2">
           <button className="btn btn-primary btn-sm flex-1" onClick={auto}><Wand2 size={14} /> Tambahkan efek otomatis</button>
           {list.length > 0 && <button className="btn btn-soft btn-sm" onClick={() => setList([])}><Trash2 size={14} /> Hapus semua</button>}
@@ -41,7 +41,7 @@ export default function EffectsPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Zoom cepat di kalimat seru dan pertanyaan, goyang di momen tawa. Paling sering satu efek tiap 4 detik supaya tidak berlebihan.</p>
       </Section>
 
-      <Section title="Tambah efek di posisi video">
+      <Section desc="Tambahkan efek sendiri di detik yang sedang diputar." title="Tambah efek di posisi video">
         <div className="grid grid-cols-2 gap-1.5">
           {KINDS.map((k) => (
             <button key={k} className="btn btn-soft btn-sm !justify-start" title={EFFECTS[k].hint} onClick={() => add(k)}>
@@ -77,7 +77,7 @@ export default function EffectsPanel({ clip }: { clip: Clip }) {
         </ul>
       </Section>
 
-      <Section title="Zoom halus per shot">
+      <Section desc="Gerakan kamera pelan supaya gambar tidak terasa diam." title="Zoom halus per shot">
         <Seg<ZoomLevel> value={clip.zoom} onChange={(v) => set({ zoom: v })} options={[
           { v: 'mati', label: 'Mati' }, { v: 'halus', label: 'Halus' }, { v: 'sedang', label: 'Sedang' },
         ]} />
@@ -85,7 +85,7 @@ export default function EffectsPanel({ clip }: { clip: Clip }) {
       </Section>
 
       {partsOf(clip).length > 1 && (
-        <Section title="Transisi antar bagian">
+        <Section desc="Efek perpindahan saat klip melompat ke bagian lain (hook atau potongan lompat)." title="Transisi antar bagian">
           <Seg<Transition> label="Transisi" value={clip.transition ?? 'langsung'} onChange={(v) => set({ transition: v })} options={[
             { v: 'langsung', label: 'Langsung' }, { v: 'kilat', label: 'Kilat putih' }, { v: 'zoom', label: 'Zoom' },
           ]} />
@@ -93,7 +93,7 @@ export default function EffectsPanel({ clip }: { clip: Clip }) {
         </Section>
       )}
 
-      <Section title="Bar progres">
+      <Section desc="Garis tipis yang bergerak menunjukkan sisa durasi, membuat penonton bertahan sampai habis." title="Bar progres">
         <Toggle checked={!!clip.progress} onChange={(v) => set({ progress: v })} label="Tampilkan bar progres di bawah video" hint="Garis tipis yang memanjang sampai klip selesai, membantu penonton bertahan sampai akhir." />
       </Section>
     </div>
