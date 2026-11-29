@@ -1,5 +1,5 @@
 import type { FaceLandmarker } from '@mediapipe/tasks-vision';
-import type { Aspect, Clip, FaceBoxes, FrameKey, Framing } from '../types';
+import type { Aspect, Clip, FaceBoxes, FrameKey, Framing, Part } from '../types';
 import { ASPECT_RATIO } from '../types';
 import { getFrame } from './cover';
 import { mappedParts, partsOf } from './segments';
@@ -484,7 +484,7 @@ export function needsZoom(c: Clip): boolean {
 /* ------------------------------------------------------------------ */
 
 /** Rentang (waktu sumber) saat dua orang terlihat berdampingan: a = orang kiri (tampil di atas), b = kanan (di bawah). */
-export interface SplitSeg { s: number; e: number; a: [number, number]; b: [number, number]; fh: number; pi?: number }
+export interface SplitSeg { s: number; e: number; a: [number, number]; b: [number, number]; fh: number; fw?: number; pi?: number }
 
 export function splitSegments(c: Clip): SplitSeg[] {
   if (!c.split || c.aspect !== '9:16' || c.fit !== 'fokus' || c.framing.status !== 'done' || !c.framing.boxes?.length) return [];
@@ -503,7 +503,7 @@ export function splitSegments(c: Clip): SplitSeg[] {
         e = near(e) ?? (p.e - e < 0.4 ? p.e : e);
         if (e - s >= 0.5) {
           const avg = (k: 'a' | 'b', i: number) => run.reduce((acc, r) => acc + r[k][i], 0) / run.length;
-          out.push({ s, e, a: [avg('a', 0), avg('a', 1)], b: [avg('b', 0), avg('b', 1)], fh: Math.max(avg('a', 3), avg('b', 3)), pi });
+          out.push({ s, e, a: [avg('a', 0), avg('a', 1)], b: [avg('b', 0), avg('b', 1)], fh: Math.max(avg('a', 3), avg('b', 3)), fw: Math.max(avg('a', 2), avg('b', 2)), pi });
         }
       }
       run = [];
@@ -555,7 +555,14 @@ export function splitAt(segs: SplitSeg[], t: number): SplitSeg | null {
 
 /** Satu ukuran potongan untuk semua rentang layar terbagi di klip (ffmpeg butuh ukuran tetap). */
 export function splitCropAll(segs: SplitSeg[], srcW: number, srcH: number): { cw: number; ch: number } {
-  return splitCrop({ s: 0, e: 0, a: [0, 0], b: [0, 0], fh: Math.max(0, ...segs.map((g) => g.fh)) }, srcW, srcH);
+  let { cw, ch } = splitCrop({ s: 0, e: 0, a: [0, 0], b: [0, 0], fh: Math.max(0, ...segs.map((g) => g.fh)) }, srcW, srcH);
+  // tiap setengah layar hanya boleh berisi satu orang: potongan tidak boleh sampai ke bahu orang di sebelahnya
+  const lim = Math.min(...segs.map((g) => 2 * (Math.abs(g.a[0] - g.b[0]) - 1.7 * (g.fw ?? g.fh * 0.5))));
+  if (Number.isFinite(lim) && lim > 0.08 && cw > lim) {
+    const k = lim / cw;
+    cw *= k; ch *= k;
+  }
+  return { cw, ch };
 }
 
 /** Rentang layar terbagi dalam waktu hasil (detik). */
@@ -582,4 +589,75 @@ export function splitExpr(c: Clip, segs: SplitSeg[], who: 'a' | 'b', axis: 'x' |
   let expr = String(val(rs[rs.length - 1].seg));
   for (let i = rs.length - 2; i >= 0; i--) expr = `if(lt(t,${f4(rs[i].e)}),${val(rs[i].seg)},${expr})`;
   return expr;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shot tanpa orang                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Rentang (waktu sumber) tanpa wajah sama sekali, minimal ±0,8 detik. */
+export function emptyRanges(c: Clip): (Part & { pi: number })[] {
+  if (c.framing.status !== 'done' || !c.framing.boxes?.length) return [];
+  const out: (Part & { pi: number })[] = [];
+  for (const [pi, p] of partsOf(c).entries()) {
+    const bx = boxesOfPart(c, pi).sort((x, y) => x.t - y.t);
+    const cuts = keysOfPart(c, pi).filter((k) => k.cut).map((k) => k.t);
+    let run: FaceBoxes[] = [];
+    const flush = () => {
+      if (run.length >= 3) {
+        let s = run[0].t - STEP / 2, e = run[run.length - 1].t + STEP / 2;
+        const near = (t: number) => cuts.find((k) => Math.abs(k - t) < 0.45);
+        s = near(s) ?? s; e = near(e) ?? e;
+        if (s - p.s < 0.4) s = p.s;
+        if (p.e - e < 0.4) e = p.e;
+        s = Math.max(p.s, s); e = Math.min(p.e, e);
+        if (e - s >= 0.8) out.push({ s, e, pi });
+      }
+      run = [];
+    };
+    for (const b of bx) {
+      if (b.f.length === 0) run.push(b); else flush();
+    }
+    flush();
+  }
+  return out;
+}
+
+/** Buang shot tanpa orang dari klip. null kalau tidak ada yang dibuang atau sisanya terlalu sedikit. */
+export function dropEmptyShots(c: Clip): Partial<Clip> | null {
+  const empty = emptyRanges(c);
+  if (!empty.length) return null;
+  const parts = partsOf(c);
+  const total = parts.reduce((a, p) => a + p.e - p.s, 0);
+  const next: (Part & { from: number })[] = [];
+  parts.forEach((p, pi) => {
+    let pieces: Part[] = [{ s: p.s, e: p.e }];
+    for (const r of empty.filter((x) => x.pi === pi)) {
+      pieces = pieces.flatMap((q) => (r.e <= q.s || r.s >= q.e ? [q] : [{ s: q.s, e: r.s }, { s: r.e, e: q.e }]));
+    }
+    for (const q of pieces) if (q.e - q.s >= 0.5) next.push({ ...q, from: pi });
+  });
+  const left = next.reduce((a, p) => a + p.e - p.s, 0);
+  if (!next.length || left < Math.max(3, total * 0.4) || total - left < 0.5) return null;
+  // pindahkan data bingkai ke bagian baru supaya tidak perlu dianalisis ulang
+  const idxOf = (t: number, from?: number) => next.findIndex((q) => (from === undefined || q.from === from) && t >= q.s - 0.05 && t < q.e + 0.05);
+  const keys: FrameKey[] = [];
+  next.forEach((q, ni) => {
+    const ks = keysOfPart(c, q.from).filter((k) => k.t < q.e);
+    // titik bingkai yang berlaku di awal potongan
+    let first = ks.filter((k) => k.t <= q.s + 0.01).pop() ?? ks[0];
+    if (first) { first = { ...first, t: q.s, cut: true, p: ni }; keys.push(first); }
+    for (const k of ks) if (k.t > q.s + 0.01) keys.push({ ...k, p: ni });
+  });
+  const boxes = (c.framing.boxes ?? []).flatMap((b) => {
+    const ni = idxOf(b.t, b.p);
+    return ni >= 0 ? [{ ...b, p: ni }] : [];
+  });
+  const [first, ...rest] = next;
+  const patched = { ...c, start: first.s, end: first.e, extra: rest.map(({ s, e }) => ({ s, e })) };
+  return {
+    start: first.s, end: first.e, extra: patched.extra,
+    framing: { status: 'done', keys, boxes, sig: framingSig(patched) },
+    emptyOrig: { start: c.start, end: c.end, extra: c.extra },
+  };
 }

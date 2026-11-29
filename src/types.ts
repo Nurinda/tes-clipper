@@ -13,6 +13,10 @@ export type Corner = 'ka' | 'ki' | 'ba' | 'bi';
 export type ClipFormat = 'face' | 'blur' | 'square' | 'feed' | 'landscape' | 'asli';
 /** Titik grafik Most Replayed YouTube: rentang detik dan intensitas 0..1. */
 export interface HeatPoint { s: number; e: number; v: number }
+/** Efek video pada waktu hasil tertentu. */
+export type EffectKind = 'zoom' | 'zoompelan' | 'zoomkeluar' | 'goyang' | 'kilat' | 'hitamputih';
+export interface ClipEffect { id: string; kind: EffectKind; t: number; d: number; amt: number }
+export type Transition = 'langsung' | 'kilat' | 'zoom';
 export interface ClipScores { hook: number; flow: number; value: number }
 
 export interface Word { w: string; s: number; e: number }
@@ -136,8 +140,22 @@ export interface Clip {
   scores?: ClipScores | null;
   /** nilai Most Replayed tertinggi di klip (0..1), kalau datanya ada */
   heat?: number | null;
-  /** klip ini disusun dengan hook 5 detik di depan */
+  /** klip ini disusun dengan hook di depan */
   hookFront?: boolean;
+  /** rentang sebelum hook dipasang, untuk melepas hook */
+  hookOrig?: { start: number; end: number; extra: Part[] } | null;
+  /** detik klimaks pilihan AI (waktu sumber) */
+  peak?: number | null;
+  /** efek video (zoom, goyang, kilat, hitam-putih) */
+  effects?: ClipEffect[];
+  /** bar progres tipis di bawah video */
+  progress?: boolean;
+  /** transisi di sambungan antar bagian */
+  transition?: Transition;
+  /** buang shot yang tidak ada orangnya */
+  skipEmpty?: boolean;
+  /** rentang sebelum shot kosong dibuang */
+  emptyOrig?: { start: number; end: number; extra: Part[] } | null;
 }
 
 export interface EnergyData {

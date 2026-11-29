@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, AudioLines, Copy, FileVideo, Film, Frame, Info, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward,
-  Subtitles, Trash2, Type, Undo2, Wand2, Download, ScrollText, Image as ImageIcon, Palette,
+  Subtitles, Trash2, Type, Undo2, Wand2, Download, ScrollText, Image as ImageIcon, Palette, Sparkles,
 } from 'lucide-react';
 import { useApp, usePlayhead, useSettings } from '../store';
 import type { Clip } from '../types';
@@ -11,6 +11,7 @@ import { InfoPanel, FramePanel, AudioPanel } from '../components/panels/Edit';
 import { SubtitlePanel, TextPanel } from '../components/panels/Text';
 import TranscriptPanel from '../components/panels/Transcript';
 import ExportPanel from '../components/panels/Export';
+import EffectsPanel from '../components/panels/Effects';
 import CoverPanel from '../components/panels/Cover';
 import CoverThumb from '../components/CoverThumb';
 import { Seg } from '../components/ui';
@@ -21,11 +22,12 @@ import { framingFresh, framingSig } from '../lib/framing';
 import { outDuration, partsOf, srcToOut } from '../lib/segments';
 import { KIND_SHORT } from '../lib/channels';
 
-type Tab = 'info' | 'sampul' | 'bingkai' | 'subtitle' | 'teks' | 'audio' | 'transkrip' | 'ekspor';
+type Tab = 'info' | 'sampul' | 'bingkai' | 'efek' | 'subtitle' | 'teks' | 'audio' | 'transkrip' | 'ekspor';
 const TABS: { id: Tab; label: string; icon: typeof Info }[] = [
   { id: 'info', label: 'Info', icon: Info },
   { id: 'sampul', label: 'Sampul', icon: ImageIcon },
   { id: 'bingkai', label: 'Bingkai', icon: Frame },
+  { id: 'efek', label: 'Efek', icon: Sparkles },
   { id: 'subtitle', label: 'Subtitle', icon: Subtitles },
   { id: 'teks', label: 'Teks', icon: Type },
   { id: 'audio', label: 'Audio', icon: AudioLines },
@@ -249,6 +251,7 @@ export default function ProjectPage() {
                   {tab === 'info' && <InfoPanel clip={clip} />}
                   {tab === 'sampul' && <CoverPanel clip={clip} />}
                   {tab === 'bingkai' && <FramePanel clip={clip} />}
+                  {tab === 'efek' && <EffectsPanel clip={clip} />}
                   {tab === 'subtitle' && <SubtitlePanel clip={clip} />}
                   {tab === 'teks' && <TextPanel clip={clip} />}
                   {tab === 'audio' && <AudioPanel clip={clip} />}

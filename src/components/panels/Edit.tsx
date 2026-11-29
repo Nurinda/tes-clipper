@@ -3,13 +3,14 @@ import { Copy, Music, Plus, RefreshCw, ScanFace, Sparkles, Trash2, Upload } from
 import type { Aspect, Clip, Fit, Part, ZoomLevel } from '../../types';
 import { toast, useApp, usePlayhead, useSettings, chatCred } from '../../store';
 import { outDuration, partsOf, srcDuration } from '../../lib/segments';
-import { framingFresh, splitSegments } from '../../lib/framing';
+import { dropEmptyShots, framingFresh, splitSegments } from '../../lib/framing';
 import { KIND_LABEL } from '../../lib/channels';
 import { seek } from '../../lib/player';
 import { Field, Progress, Section, Seg, Slider, Toggle } from '../ui';
 import { fmtTime } from '../../lib/utils';
 import { rewriteMeta } from '../../lib/rewrite';
 import { syncSubs } from '../../lib/subtitles';
+import { applyHook, removeHook } from '../../lib/hook';
 import { musicFiles } from '../../lib/exporter';
 
 export function TimeInput({ label, value, onChange, max }: { label: string; value: number; onChange: (v: number) => void; max: number }) {
@@ -92,7 +93,9 @@ export function InfoPanel({ clip }: { clip: Clip }) {
   const canAi = !!ai.cred.key && !!project?.transcript;
 
   // ubah rentang lalu samakan subtitle (baris yang sudah disunting tetap)
-  const setRange = (patch: Partial<Clip>) => {
+  const setRange = (p0: Partial<Clip>) => {
+    // rentang diubah manual: catatan shot kosong yang lama tidak berlaku lagi
+    const patch: Partial<Clip> = { emptyOrig: null, ...p0 };
     const next = { ...clip, ...patch };
     if (project?.transcript) updateClip(clip.id, { ...patch, subs: syncSubs(project.transcript, next) });
     else updateClip(clip.id, patch);
@@ -110,8 +113,26 @@ export function InfoPanel({ clip }: { clip: Clip }) {
     toast('Bagian baru ditambahkan. Atur waktunya di sini atau lompat ke bagian itu di timeline.', 'info');
   };
 
+  const toggleHook = (on: boolean) => {
+    if (!on) { setRange(removeHook(clip)); toast('Hook dilepas, urutan klip kembali seperti semula.', 'info'); return; }
+    const p = applyHook(clip, project?.transcript ?? null, project?.analysis.heat, project?.energy ?? null, project?.analysis.targetDur);
+    if (!p) { toast('Belum ketemu momen klimaks yang pas di klip ini. Coba perpanjang klipnya dulu.', 'error'); return; }
+    setRange(p);
+    toast(`Hook ${fmtTime((p.end ?? 0) - (p.start ?? 0), true)} dipasang di depan, berhenti di akhir kalimat.`, 'ok');
+  };
+
   return (
     <div>
+      <Section title="Hook di depan">
+        <Toggle
+          checked={!!clip.hookFront} onChange={toggleHook}
+          label="Pasang hook di awal klip"
+          hint={clip.hookFront
+            ? 'Bagian 1 adalah hook. Awal/akhirnya bisa digeser di bawah. Matikan untuk mengembalikan urutan semula.'
+            : 'Momen paling klimaks (pilihan AI, atau bagian dengan suara paling ramai) ditaruh di depan, berhenti di akhir kalimat, lalu disambung cerita sebelum kejadian.'}
+        />
+      </Section>
+
       <Section title="Waktu klip">
         {partsOf(clip).map((p, i) => (
           <PartEditor
@@ -252,6 +273,24 @@ export function FramePanel({ clip }: { clip: Clip }) {
         )}
       </Section>
 
+      {clip.fit === 'fokus' && (
+        <Section title="Shot tanpa orang">
+          <Toggle
+            checked={!!clip.skipEmpty}
+            onChange={(v) => {
+              if (!v) { set({ skipEmpty: false, ...(clip.emptyOrig ?? {}), emptyOrig: null }); return; }
+              const patch = framingFresh(clip) ? dropEmptyShots({ ...clip, skipEmpty: true }) : null;
+              set({ skipEmpty: true, ...(patch ?? {}) });
+              if (framingFresh(clip) && !patch) toast('Semua shot di klip ini sudah ada orangnya.', 'info');
+            }}
+            label="Buang shot yang tidak ada orang/narasumbernya"
+            hint={clip.emptyOrig
+              ? `${Math.max(0, srcDuration({ ...clip, ...clip.emptyOrig }) - srcDuration(clip)).toFixed(1)} detik shot kosong sudah dibuang. Matikan untuk mengembalikannya.`
+              : 'Dicek setelah analisis wajah: shot kosong (gambar ruangan, grafis, layar) minimal 0,8 detik dipotong dari klip.'}
+          />
+        </Section>
+      )}
+
       {clip.aspect === '9:16' && clip.fit === 'fokus' && (
         <Section title="Layar terbagi 2 orang">
           <Toggle
@@ -264,12 +303,7 @@ export function FramePanel({ clip }: { clip: Clip }) {
         </Section>
       )}
 
-      <Section title="Efek zoom">
-        <Seg<ZoomLevel> value={clip.zoom} onChange={(v) => set({ zoom: v })} options={[
-          { v: 'mati', label: 'Mati' }, { v: 'halus', label: 'Halus' }, { v: 'sedang', label: 'Sedang' },
-        ]} />
-        <p className="text-xs text-mute">Gambar membesar pelan-pelan di tiap shot (halus 6%, sedang 11%), lalu kembali saat kamera atau bagian berganti.</p>
-      </Section>
+      <p className="pt-3 text-xs text-mute">Zoom halus, efek zoom/goyang/kilat, dan transisi ada di tab Efek.</p>
 
       <Section title="Kecepatan">
         <Seg<number> value={clip.speed} onChange={(v) => set({ speed: v })} options={[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({ v, label: `${v}x` }))} />

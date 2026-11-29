@@ -3,6 +3,7 @@ import { KIND_LABEL } from './channels';
 import { chatJson, type Cred } from './openai';
 import { heatMax, heatMean, heatPeak } from './heatmap';
 import { rewriteMeta } from './rewrite';
+import { applyHook } from './hook';
 import { meanEnergy, nearestSilence } from './audio';
 import { makeClip, type ClipDefaults } from './clipDefaults';
 import { buildPartsLines } from './subtitles';
@@ -267,7 +268,7 @@ export async function findHighlightsAi(a: FindArgs): Promise<Clip[]> {
         scores,
         heat: heat === null ? null : Math.round(heat * 100) / 100,
         hookTitle: !!options.aida,
-        ...({ _peak: peak ?? undefined } as Partial<Clip>),
+        peak,
       }),
     );
   }
@@ -277,35 +278,8 @@ export async function findHighlightsAi(a: FindArgs): Promise<Clip[]> {
     return one ? [withSubs(one, transcript)] : [];
   }
   let top = pickTop(made, options.maxClips);
-  if (options.hookFront) top = top.map((c) => hookFirst(c, segs, transcript, options));
-  return top.map((c) => withSubs(stripPeak(c), transcript));
-}
-
-const peakOf = (c: Clip) => (c as Clip & { _peak?: number })._peak;
-const stripPeak = (c: Clip): Clip => { const x = { ...c } as Clip & { _peak?: number }; delete x._peak; return x; };
-
-/**
- * Hook 5 detik di depan: potongan paling klimaks ditaruh di awal, lalu disambung cerita sebelum kejadian.
- * Klimaks diambil dari grafik Most Replayed kalau ada, kalau tidak dari baris "peak" pilihan AI.
- */
-export function hookFirst(c: Clip, segs: Segment[], tr: Transcript, options: AnalysisOptions, hookLen = 5): Clip {
-  const peak = heatPeak(options.heat, c.start, c.end) ?? peakOf(c) ?? null;
-  if (peak === null) return c;
-  // mulai hook di awal kalimat tempat klimaks berada
-  const seg = segs.find((s) => peak >= s.s - 0.05 && peak < s.e) ?? segs.find((s) => s.s >= peak);
-  let hs = Math.max(c.start, (seg?.s ?? peak) - 0.1);
-  // akhiri hook di ujung kata terdekat sesudah ±5 detik
-  const ws = tr.words.filter((w) => w.e > hs + hookLen - 1 && w.e <= hs + hookLen + 1.5);
-  let he = ws.length ? ws.reduce((b, w) => (Math.abs(w.e - (hs + hookLen)) < Math.abs(b.e - (hs + hookLen)) ? w : b)).e + 0.15 : hs + hookLen;
-  he = Math.min(he, c.end);
-  if (he - hs < 2.5) { hs = Math.max(c.start, he - hookLen); }
-  if (he - hs < 2.5) return c;
-  // cerita sebelum kejadian: dari awal klip, atau mundur ke awal kalimat kalau klimaksnya terlalu di depan
-  const want = Math.max(6, options.targetDur - (he - hs));
-  const back = hs - c.start < 6 ? Math.max(0, hs - want) : Math.max(c.start, hs - want);
-  const ss = back <= c.start + 0.01 ? c.start : Math.max(0, (segs.find((s) => s.s >= back - 0.05 && s.s < hs)?.s ?? back) - 0.15);
-  if (hs - ss < 3) return c;
-  return { ...c, start: hs, end: he, extra: [{ s: ss, e: hs }], hookFront: true };
+  if (options.hookFront) top = top.map((c) => ({ ...c, ...(applyHook(c, transcript, options.heat, energy, options.targetDur) ?? {}) }));
+  return top.map((c) => withSubs(c, transcript));
 }
 
 /** Mode kompilasi: semua potongan terbaik dijahit urut waktu jadi satu klip. */
@@ -325,13 +299,14 @@ async function compileClip(made: Clip[], a: FindArgs, segs: Segment[]): Promise<
   if (!chosen.length) return null;
   chosen.sort((x, y) => x.start - y.start);
   const [first, ...rest] = chosen;
-  let clip: Clip = stripPeak({
+  let clip: Clip = ({
     ...first,
     extra: rest.map((c) => ({ s: c.start, e: c.end })),
     title: options.focus?.trim() ? `Kompilasi: ${options.focus.trim().slice(0, 60)}` : 'Kompilasi momen',
     reason: `Gabungan ${chosen.length} potongan${options.focus?.trim() ? ` yang cocok dengan “${options.focus.trim().slice(0, 60)}”` : ''}.`,
     score: Math.round(chosen.reduce((s, c) => s + c.score, 0) / chosen.length),
     hookFront: false,
+    peak: null,
   });
   // judul, hook, dan deskripsi untuk keseluruhan kompilasi
   try {

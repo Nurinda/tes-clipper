@@ -85,6 +85,12 @@ export function makeClip(
     scores: null,
     heat: null,
     hookFront: false,
+    hookOrig: null,
+    peak: null,
+    effects: [],
+    progress: false,
+    transition: 'langsung',
+    skipEmpty: true,
     ...extra,
   };
 }

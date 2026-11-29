@@ -6,7 +6,8 @@ import { formatDefaults, makeClip, migrateClip } from './lib/clipDefaults';
 import { cred, type Cred, type Provider } from './lib/openai';
 import type { CaptionPreset } from './lib/presets';
 import { channelPatch } from './lib/channels';
-import { analyzeFraming, framingFresh } from './lib/framing';
+import { analyzeFraming, dropEmptyShots, framingFresh } from './lib/framing';
+import { outDuration } from './lib/segments';
 import { coverOf, pickCandidates } from './lib/cover';
 import { regenSubs } from './lib/subtitles';
 import { exportOne, zipResults, type ExportResult } from './lib/exporter';
@@ -572,7 +573,7 @@ export const useApp = create<AppState>((set, get) => ({
         fadeIn: src.fadeIn, fadeOut: src.fadeOut, normalize: src.normalize,
         subs,
         watermark: structuredClone(src.watermark),
-        zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit, split: src.split, hookTitle: src.hookTitle && !!c.hook.trim(),
+        zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit, split: src.split, progress: src.progress, transition: src.transition, skipEmpty: src.skipEmpty, hookTitle: src.hookTitle && !!c.hook.trim(),
         cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize },
       };
     });
@@ -598,7 +599,25 @@ export const useApp = create<AppState>((set, get) => ({
       const cur = get().project!.clips.find((c) => c.id === clipId)!;
       const framing = await analyzeFraming(file, cur, (r) => { set({ framingBusy: { id: clipId, ratio: r } }); onProgress?.(r); });
       const p = get().project;
-      if (p) set({ project: { ...p, clips: p.clips.map((c) => (c.id === clipId ? { ...c, framing } : c)) } });
+      if (p) {
+        let dropped = 0;
+        const clips = p.clips.map((c) => {
+          if (c.id !== clipId) return c;
+          let next: Clip = { ...c, framing };
+          // buang shot yang tidak ada orangnya
+          if (next.skipEmpty && next.fit === 'fokus') {
+            const patch = dropEmptyShots(next);
+            if (patch) {
+              const before = outDuration(next);
+              next = { ...next, ...patch };
+              dropped = before - outDuration(next);
+            }
+          }
+          return next;
+        });
+        set({ project: { ...p, clips } });
+        if (dropped > 0.4) toast(`${dropped.toFixed(1)} detik shot tanpa orang dibuang dari klip. Bisa dikembalikan di tab Bingkai.`, 'info');
+      }
       if (framing.status === 'failed') toast('Deteksi wajah gagal di browser ini. Bingkai memakai posisi manual.', 'error');
     } finally {
       set({ framingBusy: null });

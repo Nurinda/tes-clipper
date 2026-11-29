@@ -19,8 +19,7 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - **Layar terbagi 2 orang** (opsional, format Face): saat dua orang terlihat dalam satu shot, layar dibagi atas-bawah (orang kiri di atas, kanan di bawah) dan subtitle pindah ke garis tengah. Kalau mati, bingkai mengikuti yang bicara seperti biasa
 - **Fokus momen**: minta AI mencari momen tertentu, misalnya "semua momen dia bahas AI"
 - **Mode kompilasi**: semua potongan pendek yang cocok dijahit urut waktu jadi satu klip
-- **Hook 5 detik di depan**: 5 detik paling klimaks ditaruh di awal, lalu disambung cerita sebelum kejadian
-- **Heatmap Most Replayed YouTube**: tempel link YouTube video yang sama, grafik Most Replayed dibaca lewat Netlify Function (`netlify/functions/heatmap.mjs`), digabung dengan penilaian AI, dan digambar di timeline
+- **Hook di depan**: momen paling klimaks ditaruh di awal (berhenti di akhir kalimat, sekitar 3–8 detik), lalu disambung cerita sebelum kejadian. Bisa dipasang/dilepas per klip di editor
 - Skor **Hook · Flow · Value** per klip dan **judul hook gaya AIDA** yang tampil di 3 detik awal
 - Transkrip dan pemilihan momen bisa memakai **Groq** (gratis dan cepat) selain OpenAI. Atur di Pengaturan
 - Video AVI dan MKV/MOV yang tidak bisa diputar browser otomatis diubah ke MP4 di perangkat
@@ -44,6 +43,9 @@ Semua pemrosesan video berjalan **di browser** (ffmpeg WebAssembly), jadi tidak 
 - Koreksi kata: klik satu kata untuk membetulkan, atau ganti satu kata di semua baris. Waktu kata tetap
 - Teks di layar dengan waktu muncul, posisi, ukuran, warna, dan latar
 - Watermark logo atau teks
+- Tab **Efek**: zoom masuk cepat/pelan, zoom keluar, goyang, kilat putih, hitam putih, efek otomatis, transisi antar bagian, bar progres
+- Shot tanpa orang/narasumber otomatis dibuang setelah analisis wajah (bisa dikembalikan)
+- Layar terbagi: tiap setengah layar hanya berisi satu orang, dengan garis pemisah
 - Branding channel (sementara kumparanTEKNO): logo, kredit aset, endtag resmi dengan transisi green screen, font dan warna sesuai guideline
 - Logo kumparan atau logo unggahan di sudut video
 - Volume, ratakan suara, fade, musik latar, kecepatan 0,5x sampai 2x
@@ -112,7 +114,7 @@ Ganti `USERNAME` dengan akun GitHub-mu. Atau buat repositori kosong di github.co
 2. Pengaturan build sudah terbaca dari `netlify.toml` (perintah `npm run build`, folder `dist`). Tidak perlu diubah.
 3. Klik **Deploy**. Selesai.
 
-Tidak ada variabel lingkungan yang perlu diisi. Netlify Function untuk heatmap (`netlify/functions/heatmap.mjs`) ikut ter-deploy otomatis. API key OpenAI/Groq dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
+Tidak ada variabel lingkungan yang perlu diisi. API key OpenAI/Groq dimasukkan sendiri oleh pengguna di halaman Pengaturan dan hanya disimpan di browser mereka.
 
 ## Pakai pertama kali
 
@@ -124,8 +126,7 @@ Tidak ada variabel lingkungan yang perlu diisi. Netlify Function untuk heatmap (
 
 - **Kecepatan render.** ffmpeg di browser berjalan di satu thread, jadi render lengkap lebih lambat dari aplikasi desktop. Klip 60 detik di 720p dengan kualitas Cepat biasanya butuh beberapa menit, tergantung komputer. "Potong cepat" selesai dalam hitungan detik.
 - **Format video.** MP4/H.264 dan WebM langsung dibuka. AVI, MKV, atau MOV yang tidak bisa diputar browser diubah dulu ke MP4 di perangkat (bisa beberapa menit untuk video panjang).
-- **Link video.** Aplikasi web tidak bisa mengunduh video dari YouTube/TikTok/Instagram (itu butuh yt-dlp di komputer). Link YouTube dipakai untuk membaca grafik Most Replayed, videonya tetap dipilih dari file.
-- **Heatmap** hanya jalan di situs yang di-deploy di Netlify (butuh Netlify Function), dan hanya untuk video yang sudah punya grafik Most Replayed. Kalau YouTube menolak permintaan dari server Netlify, analisis tetap jalan tanpa heatmap.
+- **Link video.** Aplikasi web tidak bisa mengunduh video dari YouTube/TikTok/Instagram (itu butuh yt-dlp di komputer), jadi video dipilih dari file.
 - **Transkrip offline** (Faster-Whisper) tidak tersedia di aplikasi web. Pakai Groq Whisper untuk transkrip gratis yang cepat.
 - **Video sangat besar.** File dibaca langsung dari disk tanpa disalin ke memori, jadi file besar tetap bisa diproses. Hanya audio yang diekstrak. Video berdurasi berjam-jam akan makin lama dianalisis.
 - **Biaya.** Transkripsi Whisper sekitar US$0,006 per menit audio. Biaya model GPT tergantung model yang dipilih. Semua dibebankan ke akun OpenAI pemilik API key.

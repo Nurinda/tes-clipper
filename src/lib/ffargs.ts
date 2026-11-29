@@ -2,6 +2,7 @@ import type { Aspect, Clip, Part } from '../types';
 import { CHANNELS } from './channels';
 import { cropExpr, needsZoom, splitCropAll, splitExpr, splitOutRanges, splitSegments, zoomExpr } from './framing';
 import { outDuration, partsOf } from './segments';
+import { allEffects, fxFlashExpr, fxGrayEnable, fxShakeExpr, fxZoomExpr, hasZoomFx } from './effects';
 import { ASPECT_RATIO } from '../types';
 
 export interface ExportOptions {
@@ -135,14 +136,29 @@ export function buildRenderArgs(r: RenderInput): string[] {
         `scale=${W}:${who === 'a' ? hH : H - hH},setsar=1[t${who}]`,
       );
     }
-    graph.push(`[ta][tb]vstack=inputs=2,setsar=1[sv]`);
+    // garis pemisah tipis di antara dua orang
+    const line = Math.max(2, even(H * 0.004));
+    graph.push(`[ta][tb]vstack=inputs=2,drawbox=x=0:y=${hH - line / 2}:w=iw:h=${line}:color=black@0.9:t=fill,setsar=1[sv]`);
     const en = ranges.map((x) => `between(t,${n(x.s)},${n(x.e - 0.001)})`).join('+');
     chain = `[mz][sv]overlay=0:0:enable='${en}'`;
   }
 
-  if (clip.brightness !== 0 || clip.contrast !== 1 || clip.saturation !== 1) {
-    chain += `,eq=brightness=${n(clip.brightness)}:contrast=${n(clip.contrast)}:saturation=${n(clip.saturation)}`;
+  // efek: zoom/goyang (zoompan kedua, setelah layar terbagi), kilat (eq), hitam putih (hue)
+  const fx = allEffects(clip);
+  if (hasZoomFx(fx)) {
+    const tv = `(on/${FPS})`;
+    chain += `,zoompan=z='${fxZoomExpr(fx, tv)}'` +
+      `:x='clip((iw-iw/zoom)/2+iw*(${fxShakeExpr(fx, tv, 'x')}),0,iw-iw/zoom)'` +
+      `:y='clip((ih-ih/zoom)*0.42+ih*(${fxShakeExpr(fx, tv, 'y')}),0,ih-ih/zoom)':d=1:s=${W}x${H}:fps=${FPS},setsar=1`;
   }
+  const flash = fxFlashExpr(fx);
+  if (clip.brightness !== 0 || clip.contrast !== 1 || clip.saturation !== 1 || flash) {
+    chain += flash
+      ? `,eq=brightness='${n(clip.brightness)}+${flash}':contrast=${n(clip.contrast)}:saturation=${n(clip.saturation)}:eval=frame`
+      : `,eq=brightness=${n(clip.brightness)}:contrast=${n(clip.contrast)}:saturation=${n(clip.saturation)}`;
+  }
+  const gray = fxGrayEnable(fx);
+  if (gray) chain += `,hue=s=0:enable='${gray}'`;
   if (clip.fadeIn > 0) chain += `,fade=t=in:st=0:d=${n(clip.fadeIn)}`;
   if (clip.fadeOut > 0 && !r.endtag) chain += `,fade=t=out:st=${n(Math.max(0, outDur - clip.fadeOut))}:d=${n(clip.fadeOut)}`;
   if (r.assPath) chain += `,ass=${r.assPath}:fontsdir=${r.fontsDir}`;
@@ -162,6 +178,15 @@ export function buildRenderArgs(r: RenderInput): string[] {
     graph.push(`[vw][wm]overlay=${pos[clip.watermark.corner]}${vlabel}`);
   } else {
     graph.push(`${chain}${vlabel}`);
+  }
+
+  // ---------- bar progres ----------
+  if (clip.progress) {
+    const bh = Math.max(4, even(H * 0.006));
+    const col = (clip.channel ? CHANNELS[clip.channel].accent : '#FFFFFF').replace('#', '0x');
+    graph.push(`color=c=${col}:s=${W}x${bh}:r=${FPS}:d=${n(outDur + 0.5)}[pbar]`);
+    graph.push(`${vlabel}[pbar]overlay=x='-W+W*t/${n(outDur)}':y=H-h:eof_action=pass:shortest=0[vp]`);
+    vlabel = '[vp]';
   }
 
   // ---------- endtag ----------

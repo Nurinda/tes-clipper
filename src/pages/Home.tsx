@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileVideo, Film, Link2, Trash2, UploadCloud, X } from 'lucide-react';
+import { FileVideo, Film, Trash2, UploadCloud, X } from 'lucide-react';
 import { aiReady, useApp, useSettings } from '../store';
 import type { AnalysisOptions, ChannelId, ClipFormat, ClipKind, ContentStyle, Project } from '../types';
 import { FORMATS } from '../lib/clipDefaults';
-import { isYoutubeUrl } from '../lib/heatmap';
 import { CHANNEL_LIST, KIND_LABEL } from '../lib/channels';
 import { deleteProject, listProjects } from '../lib/storage';
 import { fmtBytes, fmtDur } from '../lib/utils';
@@ -20,7 +19,7 @@ export const STYLES: [ContentStyle, string][] = [
   ['webinar', 'Webinar / presentasi'], ['vlog', 'Vlog'], ['gaming', 'Gaming'],
 ];
 
-function SetupPanel({ link }: { link: string }) {
+function SetupPanel() {
   const { pending, clearPending, startAnalysis } = useApp();
   const settings = useSettings();
   const { defaults: d } = settings;
@@ -37,16 +36,14 @@ function SetupPanel({ link }: { link: string }) {
     aida: d.aida ?? false,
     compile: false,
     focus: '',
-    heatUrl: link,
   });
   const setDefaults = useSettings((x) => x.setDefaults);
   if (!pending) return null;
   const set = (p: Partial<AnalysisOptions>) => setOpts((o) => ({ ...o, ...p }));
   const toggleKind = (k: ClipKind) => set({ kinds: opts.kinds.includes(k) ? opts.kinds.filter((x) => x !== k) : [...opts.kinds, k] });
-  const badLink = !!opts.heatUrl?.trim() && !isYoutubeUrl(opts.heatUrl);
   const start = () => {
     setDefaults({ kinds: opts.kinds, allowJump: opts.allowJump, channel: opts.channel, format: opts.format, split: opts.split, hookFront: opts.hookFront, aida: opts.aida });
-    startAnalysis({ ...opts, kinds: opts.kinds.length ? opts.kinds : ['penting'], heatUrl: badLink ? '' : opts.heatUrl?.trim(), heat: null });
+    startAnalysis({ ...opts, kinds: opts.kinds.length ? opts.kinds : ['penting'] });
   };
   const minutes = pending.duration / 60;
   const groqStt = (settings.sttProvider ?? 'openai') === 'groq';
@@ -163,11 +160,6 @@ function SetupPanel({ link }: { link: string }) {
           />
         )}
 
-        <Field label="Link YouTube video ini (opsional)" hint="Dipakai untuk membaca grafik Most Replayed, lalu digabung dengan analisis AI untuk menemukan momen paling ramai. Videonya tetap diambil dari file yang kamu pilih.">
-          <input className="field" inputMode="url" placeholder="https://www.youtube.com/watch?v=…" value={opts.heatUrl} onChange={(e) => set({ heatUrl: e.target.value })} />
-        </Field>
-        {badLink && <p className="-mt-3 text-xs font-bold text-hot">Ini bukan link YouTube, jadi heatmap dilewati.</p>}
-
         {opts.useAi && !opts.compile && !opts.hookFront && (
           <Toggle
             checked={opts.allowJump} onChange={(v) => set({ allowJump: v })}
@@ -222,8 +214,6 @@ function SetupPanel({ link }: { link: string }) {
 export default function Home() {
   const { pickFile, pending, openProject, converting } = useApp();
   const [over, setOver] = useState(false);
-  const [link, setLink] = useState('');
-  const [linkNote, setLinkNote] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
@@ -269,24 +259,6 @@ export default function Home() {
             <p className="mt-1 text-sm text-mute">MP4, MOV, WebM, MKV, atau AVI. Tidak ada batas ukuran dari kami.</p>
             <input ref={input} type="file" accept="video/*,.mkv,.avi,.mov" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
             <button className="btn btn-primary mt-5 !px-6 !py-2.5" onClick={() => input.current?.click()}>Pilih dari komputer</button>
-            <div className="mx-auto mt-6 max-w-md text-left">
-              <label className="lbl flex items-center gap-1.5" htmlFor="link-in"><Link2 size={14} /> Atau tempel link YouTube</label>
-              <div className="flex gap-2">
-                <input
-                  id="link-in" className="field" inputMode="url" placeholder="https://youtu.be/…" value={link}
-                  onChange={(e) => { setLink(e.target.value); setLinkNote(false); }}
-                  onKeyDown={(e) => { if (e.key === 'Enter') setLinkNote(true); }}
-                />
-                <button className="btn btn-soft shrink-0" onClick={() => setLinkNote(true)} disabled={!link.trim()}>Pakai</button>
-              </div>
-              {linkNote && (
-                <p className="mt-2 rounded-2xl bg-raised px-3 py-2 text-xs text-mute">
-                  {isYoutubeUrl(link)
-                    ? <>Link disimpan untuk membaca grafik <b>Most Replayed</b>. Aplikasi web tidak bisa mengunduh video dari YouTube/TikTok/Instagram langsung, jadi pilih juga file videonya (misalnya unduhan dari YouTube Studio). Heatmap dari link ini akan ikut dipakai.</>
-                    : <>Mengunduh video dari link belum bisa dilakukan di aplikasi web. Unduh dulu videonya, lalu tarik filenya ke sini.</>}
-                </p>
-              )}
-            </div>
             <p className="mt-5 text-xs text-mute">Videomu diproses di perangkat ini dan tidak diunggah ke server mana pun. Hanya audio yang dikirim ke OpenAI atau Groq untuk dijadikan teks.</p>
           </div>
 
@@ -326,7 +298,7 @@ export default function Home() {
           )}
         </>
       ) : (
-        <SetupPanel link={isYoutubeUrl(link) ? link.trim() : ''} />
+        <SetupPanel />
       )}
     </div>
   );

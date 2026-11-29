@@ -9,6 +9,7 @@ import { mappedParts, outDuration, partsOf, srcToOut } from '../lib/segments';
 import { cropPosAt, splitAt, splitCropAll, splitPos, splitSegments, zoomAt, zoomStarts, type SplitSeg } from '../lib/framing';
 import { CHANNELS, asset } from '../lib/channels';
 import { loadSubFonts } from '../lib/sublayout';
+import { allEffects, effectState } from '../lib/effects';
 
 function BlurBg({ video, w, h }: { video: HTMLVideoElement | null; w: number; h: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -55,6 +56,7 @@ function SplitLayer({ video, seg, crop, w, h, filter }: { video: HTMLVideoElemen
     <div className="pointer-events-none absolute inset-0 flex flex-col" style={{ filter }} aria-hidden>
       <canvas ref={top} width={cw} height={ch} className="h-1/2 w-full" />
       <canvas ref={bot} width={cw} height={ch} className="h-1/2 w-full" />
+      <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 bg-black/90" style={{ height: Math.max(1, h * 0.004) }} />
     </div>
   );
 }
@@ -275,6 +277,9 @@ export default function Preview({ clip }: { clip: Clip }) {
   const splitCrop = useMemo(() => splitCropAll(splits, video.w, video.h), [splits, video.w, video.h]);
   const hook = clip.hookTitle && clip.hook.trim() && rel < HOOK_DUR ? hookLayout(clip, fw, fh) : null;
   const wt = wmText(clip);
+  const fxList = useMemo(() => allEffects(clip), [clip]);
+  const fxs = effectState(fxList, rel);
+  const outDur = outDuration(clip);
 
   const subPos = useMemo(() => {
     const p = clip.subs.position;
@@ -298,6 +303,13 @@ export default function Preview({ clip }: { clip: Clip }) {
         style={{ width: fw, height: fh, touchAction: cover ? 'none' : 'auto', cursor: cover && clip.fit !== 'fokus' && (overflowX > 1 || overflowY > 1) ? 'grab' : 'pointer' }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
       >
+        <div
+          className="absolute inset-0"
+          style={{
+            transform: fxs.zoom !== 1 || fxs.dx || fxs.dy ? `translate(${(-fxs.dx * 100).toFixed(3)}%, ${(-fxs.dy * 100).toFixed(3)}%) scale(${fxs.zoom})` : undefined,
+            transformOrigin: '50% 42%', filter: fxs.gray ? `grayscale(${fxs.gray})` : undefined,
+          }}
+        >
         {clip.fit === 'blur' && clip.aspect !== 'asli' && <BlurBg video={el} w={fw} h={fh} />}
         <video
           ref={vref}
@@ -312,6 +324,8 @@ export default function Preview({ clip }: { clip: Clip }) {
         />
 
         {splitNow && <SplitLayer video={el} seg={splitNow} crop={splitCrop} w={fw} h={fh} filter={css} />}
+        </div>
+        {fxs.flash > 0 && <div className="pointer-events-none absolute inset-0 bg-white" style={{ opacity: Math.min(1, fxs.flash * 0.9) }} />}
 
         {hook && (
           <div className="pointer-events-none absolute inset-x-0 flex flex-col items-center" style={{ top: hook.top - hook.padY }}>
@@ -410,6 +424,12 @@ export default function Preview({ clip }: { clip: Clip }) {
             src={wmSrc} alt="" className="pointer-events-none absolute"
             style={{ ...wmPos[clip.watermark.corner], width: `${clip.watermark.size}%`, opacity: clip.watermark.opacity }}
           />
+        )}
+
+        {clip.progress && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ height: Math.max(2, fh * 0.006) }}>
+            <div className="h-full" style={{ width: `${Math.min(100, (rel / Math.max(0.1, outDur)) * 100)}%`, background: ch?.accent ?? '#FFFFFF' }} />
+          </div>
         )}
 
         {etOn && ch0 && (

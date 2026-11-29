@@ -2,10 +2,6 @@
   command = "npm run build"
   publish = "dist"
 
-[functions]
-  # heatmap.mjs: membaca data "Most Replayed" dari halaman YouTube
-  directory = "netlify/functions"
-
 [build.environment]
   NODE_VERSION = "20"
 
