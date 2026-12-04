@@ -48,7 +48,10 @@ export async function rewriteCoverText(key: string | Cred, model: string, tr: Tr
   const text = clipText(tr, clip);
   if (!text.trim()) throw new Error('Tidak ada ucapan di rentang klip ini.');
   const bahasa = lang === 'auto' ? 'bahasa yang sama dengan transkrip' : lang === 'id' ? 'bahasa Indonesia' : `bahasa dengan kode "${lang}"`;
-  const sys = `Kamu desainer sampul video di media daring. Tulis satu teks sampul dalam ${bahasa}: singkat (3 sampai 6 kata), jelas, dan membuat orang ingin menonton, tapi tetap jujur terhadap isi klip. Tanpa emoji, tanpa tanda seru berlebihan, tanpa kata klise seperti "wajib tonton" atau "viral". Balas hanya JSON.`;
+  const ref = (clip.cover?.template ?? '') === 'referensi';
+  const sys = ref
+    ? `Kamu editor sampul video kumparanTEKNO. Tulis satu judul sampul dalam ${bahasa}: 7 sampai 11 kata, huruf biasa (bukan kapital semua), gaya bahasa santai tapi tetap berita, merangkum inti klip, contohnya "Urgent lembaga PDP dibentuk buat lindungi *data warga* yang bocor". Tandai SATU frasa kunci (1 sampai 3 kata) dengan bintang di awal dan akhir frasa. Tanpa emoji, tanpa tanda seru, jangan mengarang fakta di luar transkrip. Balas hanya JSON.`
+    : `Kamu desainer sampul video di media daring. Tulis satu teks sampul dalam ${bahasa}: singkat (3 sampai 6 kata), jelas, dan membuat orang ingin menonton, tapi tetap jujur terhadap isi klip. Tanpa emoji, tanpa tanda seru berlebihan, tanpa kata klise seperti "wajib tonton" atau "viral". Balas hanya JSON.`;
   const res = await chatJson<{ text: string }>(key, model, sys, `Judul klip: ${clip.title}\nTranskrip:\n${text}`, COVER_SCHEMA);
   return res.text.trim().replace(/^["“]|["”]$/g, '');
 }

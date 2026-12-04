@@ -1,15 +1,23 @@
 import type { Clip, CoverSettings } from '../types';
 import { DEFAULT_COVER } from './clipDefaults';
 import { clamp } from './utils';
+import { layoutRefTitle, stripMarks } from './reftitle';
+import { loadSubFonts } from './sublayout';
+import { asset, CHANNELS } from './channels';
 
 export const coverOf = (c: Clip): CoverSettings => ({ ...DEFAULT_COVER, ...(c.cover || {}) });
 
 export function coverText(c: Clip): string {
   const cv = coverOf(c);
   const raw = (cv.text ?? (c.hook || c.title) ?? '').trim();
-  if (cv.text !== null) return raw;
+  if (cv.text !== null) return cv.template === 'referensi' ? raw : stripMarks(raw);
+  if (cv.template !== 'referensi') {
+    const words = stripMarks(raw).split(/\s+/);
+    return words.length > 9 ? words.slice(0, 9).join(' ') + '…' : stripMarks(raw);
+  }
+  // gaya referensi muat sampai 3 baris judul (sekitar 12 kata)
   const words = raw.split(/\s+/);
-  return words.length > 9 ? words.slice(0, 9).join(' ') + '…' : raw;
+  return words.length > 12 ? words.slice(0, 12).join(' ') + '…' : raw;
 }
 
 /* ---------- akses video (satu elemen, satu antrean) ---------- */
@@ -153,7 +161,7 @@ export async function pickCandidates(file: File, clip: Clip, n = 10): Promise<Ca
 
 let fontsReady: Promise<unknown> | null = null;
 export function ensureFonts() {
-  if (!fontsReady) fontsReady = document.fonts.load("800 40px ClipMontserrat").catch(() => undefined);
+  if (!fontsReady) fontsReady = Promise.all([document.fonts.load("800 40px ClipMontserrat"), document.fonts.load("600 40px ClipFunnel"), document.fonts.load("800 40px ClipGeist"), loadSubFonts()]).catch(() => undefined);
   return fontsReady;
 }
 
@@ -168,6 +176,27 @@ export function getLogo(): Promise<HTMLImageElement | null> {
     });
   }
   return logoImg;
+}
+
+const chLogos = new Map<string, Promise<HTMLImageElement | null>>();
+/** Logo channel (misalnya kumparanTEKNO bertumpuk) untuk sampul gaya referensi. */
+export function getChannelLogo(path: string): Promise<HTMLImageElement | null> {
+  let p = chLogos.get(path);
+  if (!p) {
+    p = new Promise((res) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => res(null);
+      i.src = asset(path);
+    });
+    chLogos.set(path, p);
+  }
+  return p;
+}
+
+/** Logo yang dipakai sampul klip ini. */
+export function coverLogo(clip: Clip): Promise<HTMLImageElement | null> {
+  return coverOf(clip).template === 'referensi' && clip.channel ? getChannelLogo(CHANNELS[clip.channel].logo) : getLogo();
 }
 
 const FONT = (px: number) => `800 ${px}px ClipMontserrat, 'Nunito Variable', sans-serif`;
@@ -218,7 +247,7 @@ export function drawCover(
   ctx.save();
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  ctx.filter = 'contrast(1.08) saturate(1.15)';
+  ctx.filter = cv.template === 'referensi' ? 'brightness(0.86) contrast(1.16) saturate(0.88)' : 'contrast(1.08) saturate(1.15)';
   ctx.drawImage(src, (sw - cw) * cv.focusX, (sh - ch) * cv.focusY, cw, ch, 0, 0, W, H);
   ctx.filter = 'none';
   ctx.restore();
@@ -231,6 +260,11 @@ export function drawCover(
   const text = coverText(clip);
   const vertical = H >= W;
   const margin = W * 0.07;
+
+  if (cv.template === 'referensi') {
+    drawReferensi(ctx, clip, W, H, text, logo);
+    return;
+  }
 
   if (cv.template === 'bawah' && text) {
     const g = ctx.createLinearGradient(0, H * (vertical ? 0.36 : 0.3), 0, H);
@@ -289,6 +323,70 @@ export function drawCover(
   }
 }
 
+/**
+ * Sampul gaya video referensi kumparanTEKNO: gambar gelap sinematik dengan vinyet, judul putih huruf biasa rata tengah
+ * di bawah wajah (sekitar 2/3 tinggi), frasa kunci di atas kotak biru keabuan, logo channel di kanan atas,
+ * dan kredit aset tegak di tepi kiri.
+ */
+function drawReferensi(ctx: CanvasRenderingContext2D, clip: Clip, W: number, H: number, text: string, logo: HTMLImageElement | null) {
+  const cv = coverOf(clip);
+  const vertical = H >= W;
+  const ch = clip.channel ? CHANNELS[clip.channel] : null;
+
+  // vinyet gelap di tepi + sedikit gelap di bawah supaya judul terbaca
+  const vg = ctx.createRadialGradient(W / 2, H * 0.42, Math.min(W, H) * 0.25, W / 2, H * 0.5, Math.max(W, H) * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  const bg = ctx.createLinearGradient(0, H * 0.5, 0, H);
+  bg.addColorStop(0, 'rgba(0,0,0,0)'); bg.addColorStop(1, 'rgba(0,0,0,.35)');
+  ctx.fillStyle = bg; ctx.fillRect(0, H * 0.5, W, H * 0.5);
+
+  if (text) {
+    const R = layoutRefTitle(text, 'funnel', W, H, {
+      fs: W * (vertical ? 0.064 : 0.042) * cv.textSize, maxW: W * (vertical ? 0.84 : 0.7), cy: vertical ? 0.665 : 0.7, minFs: W * 0.025,
+    });
+    ctx.fillStyle = hexA(cv.accent, 0.82);
+    for (const r of R.runs) ctx.fillRect(r.x0, r.cy - (R.lh * 0.98) / 2, r.x1 - r.x0, R.lh * 0.98);
+    ctx.font = `600 ${R.fs}px ClipFunnel, 'Nunito Variable', sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = R.fs * 0.12; ctx.shadowOffsetY = R.fs * 0.04;
+    ctx.fillStyle = cv.color;
+    // sedikit turun supaya huruf kecil tampak di tengah kotak (baseline 'middle' memakai em box)
+    for (const row of R.rows) for (const w of row.words) ctx.fillText(w.w, w.cx, row.cy + R.fs * 0.04);
+    ctx.restore();
+  }
+
+  if (cv.logo && logo) {
+    const lw = W * (ch ? ch.logoSize : 18) / 100;
+    const lh = (lw * logo.height) / logo.width;
+    const x = W - lw - W * (ch ? ch.logoInset[0] : 5) / 100;
+    const y = vertical ? H * (ch ? ch.logoInset[1] : 6) / 100 : W * 0.04;
+    ctx.save();
+    ctx.globalAlpha = ch ? ch.logoOpacity : 0.9;
+    ctx.drawImage(logo, x, y, lw, lh);
+    ctx.restore();
+  }
+
+  if (cv.credit ?? true) {
+    const credit = ch?.credit ?? 'Aset: kumparan Video';
+    ctx.save();
+    ctx.translate(W * 0.03, H * 0.47);
+    ctx.rotate(-Math.PI / 2);
+    ctx.font = `800 ${W * 0.016}px ClipGeist, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.fillText(credit, 0, 0);
+    ctx.restore();
+  }
+}
+
+function hexA(hex: string, a: number): string {
+  const m = hex.replace('#', '');
+  const n = parseInt(m.length === 3 ? m.split('').map((x) => x + x).join('') : m.slice(0, 6), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
 /** Pilih frame terbaik kalau belum dipilih, lalu kembalikan waktu dan fokusnya. */
 export async function resolveCover(file: File, clip: Clip): Promise<CoverSettings> {
   const cv = coverOf(clip);
@@ -301,7 +399,7 @@ export async function resolveCover(file: File, clip: Clip): Promise<CoverSetting
 export async function renderCoverBlob(file: File, clip: Clip, W: number, H: number, type: 'image/jpeg' | 'image/png' = 'image/jpeg'): Promise<Blob> {
   const cv = await resolveCover(file, clip);
   const full = { ...clip, cover: cv };
-  const [src, logo] = await Promise.all([getFrame(file, cv.time!, 1920), getLogo(), ensureFonts()]);
+  const [src, logo] = await Promise.all([getFrame(file, cv.time!, 1920), coverLogo(full), ensureFonts()]);
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   drawCover(c.getContext('2d')!, src, full, W, H, logo);
@@ -316,7 +414,7 @@ export async function coverDataUrl(file: File, clip: Clip, width: number, aspect
   const key = `${file.name}|${file.size}|${width}|${t.toFixed(2)}|${JSON.stringify(cv)}|${coverText(clip)}|${aspect.toFixed(3)}`;
   const hit = thumbs.get(key);
   if (hit) return hit;
-  const [src, logo] = await Promise.all([getFrame(file, t, 640), getLogo(), ensureFonts()]);
+  const [src, logo] = await Promise.all([getFrame(file, t, 640), coverLogo(clip), ensureFonts()]);
   const W = width * 3, H = Math.round(W / aspect);
   const c = document.createElement('canvas');
   c.width = W; c.height = H;

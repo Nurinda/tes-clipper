@@ -1,6 +1,7 @@
 export type Aspect = '9:16' | '1:1' | '4:5' | '16:9' | 'asli';
 export type Fit = 'fokus' | 'crop' | 'blur' | 'fit';
-export type SubStyleName = 'dinamis' | 'caption' | 'karaoke' | 'kotak' | 'minimal' | 'garis';
+/** 'sorot' = satu baris kapital utuh, kotak sorotan bergeser mengikuti kata yang diucapkan (gaya video referensi kumparanTEKNO). */
+export type SubStyleName = 'dinamis' | 'caption' | 'karaoke' | 'kotak' | 'minimal' | 'garis' | 'sorot';
 /** Tempat subtitle di layar. 'auto' = dipilih otomatis di ruang kosong samping narasumber. */
 export type Placement = 'auto' | 'kiri' | 'kanan' | 'atas' | 'tengah' | 'bawah';
 export type ZoomLevel = 'mati' | 'halus' | 'sedang';
@@ -81,7 +82,8 @@ export interface Watermark {
   opacity: number;     // 0..1
 }
 
-export type CoverTemplate = 'bawah' | 'kotak' | 'minimal';
+/** 'referensi' = gaya sampul video referensi kumparanTEKNO: gelap sinematik, judul tengah-bawah dengan frasa disorot. */
+export type CoverTemplate = 'bawah' | 'kotak' | 'minimal' | 'referensi';
 export interface CoverSettings {
   time: number | null;   // detik di video sumber; null = belum dipilih otomatis
   focusX: number;
@@ -92,6 +94,22 @@ export interface CoverSettings {
   accent: string;
   logo: boolean;
   textSize: number;      // pengali ukuran huruf
+  /** kredit aset tegak di kiri (template referensi) */
+  credit?: boolean;
+}
+
+/** Gaya judul hook: 'kotak' = latar gelap di atas (lama), 'referensi' = judul tengah-bawah dengan frasa disorot seperti video referensi. */
+export type HookStyle = 'kotak' | 'referensi';
+
+/** Label nama narasumber (lower third) di atas subtitle, seperti di video referensi. */
+export interface NameTag {
+  enabled: boolean;
+  /** baris dipisah Enter, misalnya "Aditya Panji,\nPemimpin Redaksi\nkumparanTEKNO" */
+  text: string;
+  /** mulai (detik hasil) */
+  s: number;
+  /** lama tampil (detik) */
+  d: number;
 }
 
 export interface Clip {
@@ -136,6 +154,14 @@ export interface Clip {
   split?: boolean;
   /** tampilkan judul hook di 3 detik awal */
   hookTitle?: boolean;
+  /** gaya judul hook (kosong = 'kotak') */
+  hookStyle?: HookStyle;
+  /** lama judul hook tampil (detik), kosong = 3 */
+  hookDur?: number;
+  /** sembunyikan subtitle selama judul hook tampil (seperti video referensi) */
+  hookHideSubs?: boolean;
+  /** label nama narasumber */
+  nameTag?: NameTag | null;
   /** skor Hook · Flow · Value dari AI (0..100) */
   scores?: ClipScores | null;
   /** nilai Most Replayed tertinggi di klip (0..1), kalau datanya ada */
@@ -155,9 +181,9 @@ export interface Clip {
   /** buang shot yang tidak ada orangnya */
   skipEmpty?: boolean;
   /** template video yang sedang dipakai */
-  template?: 'berita' | 'receh' | 'quote' | 'haru' | 'tips' | null;
+  template?: 'berita' | 'receh' | 'quote' | 'haru' | 'tips' | 'referensi' | null;
   /** tampilan sebelum template dipakai ("Editan awal") */
-  lookOrig?: Pick<Clip, 'subs' | 'effects' | 'transition' | 'zoom' | 'progress' | 'hookTitle' | 'brightness' | 'contrast' | 'saturation' | 'fadeIn' | 'fadeOut'> | null;
+  lookOrig?: Pick<Clip, 'subs' | 'effects' | 'transition' | 'zoom' | 'progress' | 'hookTitle' | 'hookStyle' | 'hookDur' | 'hookHideSubs' | 'brightness' | 'contrast' | 'saturation' | 'fadeIn' | 'fadeOut'> | null;
   /** rentang sebelum shot kosong dibuang */
   emptyOrig?: { start: number; end: number; extra: Part[] } | null;
 }

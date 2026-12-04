@@ -558,7 +558,8 @@ export const useApp = create<AppState>((set, get) => ({
         subs,
         watermark: structuredClone(src.watermark),
         zoom: src.zoom, channel: src.channel, endtag: src.endtag, credit: src.credit, split: src.split, progress: src.progress, transition: src.transition, skipEmpty: src.skipEmpty, hookTitle: src.hookTitle && !!c.hook.trim(),
-        cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize },
+        hookStyle: src.hookStyle, hookDur: src.hookDur, hookHideSubs: src.hookHideSubs,
+        cover: { ...cc, template: sc.template, color: sc.color, accent: sc.accent, logo: sc.logo, textSize: sc.textSize, credit: sc.credit },
       };
       // template disusun ulang dari isi tiap klip, bukan disalin mentah
       if (src.template) return { ...out, ...applyTemplate(out, src.template, project.transcript ?? null) };

@@ -1,7 +1,8 @@
 import type { Clip, FontKey, Part, Placement, SubLine, SubSettings, Transcript, Word, TextOverlay } from '../types';
 import { clamp, hexToAss, pad, uid } from './utils';
 import { mappedParts, partsOf, outDuration, outToSrc } from './segments';
-import { autoPlace, blockOverlap, layoutLine, measureEm, type LBlock } from './sublayout';
+import { autoPlace, blockOverlap, isBoxed, layoutLine, measureEm, type LBlock } from './sublayout';
+import { layoutRefTitle, REF_ACCENT, stripMarks, type RefTitle } from './reftitle';
 import { CHANNELS } from './channels';
 import { faceInFrame, faceRectsInFrame, splitAt, splitSegments, type Rect } from './framing';
 
@@ -142,7 +143,21 @@ export function clipLines(clip: Clip): (SubLine & { src: number })[] {
   return out.sort((a, b) => a.s - b.s);
 }
 
-export const isDynamic = (clip: Clip) => clip.subs.style === 'dinamis' || clip.subs.style === 'caption';
+export const isDynamic = (clip: Clip) => clip.subs.style === 'dinamis' || clip.subs.style === 'caption' || clip.subs.style === 'sorot';
+
+/** Baris yang benar-benar tampil: kalau "sembunyikan subtitle saat judul" aktif, baris di bawah judul hook dibuang/dipotong. */
+export function shownLines(clip: Clip): (SubLine & { src: number })[] {
+  const all = clipLines(clip);
+  if (!hookOn(clip) || !clip.hookHideSubs) return all;
+  const end = hookDurOf(clip);
+  const out: (SubLine & { src: number })[] = [];
+  for (const l of all) {
+    if (l.s >= end) { out.push(l); continue; }
+    if (l.e - end < 0.3) continue;
+    out.push({ ...l, s: end, words: l.words?.filter((w) => w.e > end).map((w) => ({ ...w, s: Math.max(w.s, end) })) });
+  }
+  return out;
+}
 
 /** Tata letak semua baris subtitle gaya dinamis/caption untuk ukuran bingkai W×H. */
 export function layoutClip(clip: Clip, W: number, H: number, srcW: number, srcH: number): LBlock[] {
@@ -150,11 +165,12 @@ export function layoutClip(clip: Clip, W: number, H: number, srcW: number, srcH:
   const ch = clip.channel ? CHANNELS[clip.channel] : null;
   const safe = ch?.safe;
   const vertical = H > W;
-  const PLACES: Exclude<Placement, 'auto'>[] = sub.style === 'caption' ? ['bawah', 'atas', 'tengah'] : ['atas', 'bawah', 'kiri', 'kanan', 'tengah'];
+  const PLACES: Exclude<Placement, 'auto'>[] = isBoxed(sub.style) ? ['bawah', 'atas', 'tengah'] : ['atas', 'bawah', 'kiri', 'kanan', 'tengah'];
   const segs = splitSegments(clip);
   // area judul hook di 3 detik awal ikut dihindari
-  const hookRect: Rect | null = clip.hookTitle && clip.hook.trim() ? hookBox(clip, W, H) : null;
-  return clipLines(clip).map((l, i) => {
+  const hookRect: Rect | null = hookOn(clip) ? hookBox(clip, W, H) : null;
+  const hookEnd = hookDurOf(clip);
+  return shownLines(clip).map((l, i) => {
     const want = l.place && l.place !== 'auto' ? l.place : sub.placement;
     const opts = (place: Exclude<Placement, 'auto'>, index: number) => ({
       W, H, style: sub.style, font: sub.font, size: sub.size, uppercase: sub.uppercase, place, index,
@@ -173,7 +189,7 @@ export function layoutClip(clip: Clip, W: number, H: number, srcW: number, srcH:
       const r = faceRectsInFrame(clip, outToSrc(clip, tau), tau, srcW, srcH);
       if (r) { known = true; rects.push(...r); }
     }
-    if (hookRect && l.s < HOOK_DUR) { rects.push(hookRect); known = true; }
+    if (hookRect && l.s < hookEnd) { rects.push(hookRect); known = true; }
     const first = layoutLine(l, opts(pref, i));
     if (!known || !rects.length || blockOverlap(first, rects, W, H) === 0) return first;
 
@@ -195,14 +211,54 @@ export function layoutClip(clip: Clip, W: number, H: number, srcW: number, srcH:
 /** Isi watermark teks, kalau dipakai. */
 export const wmText = (clip: Clip) => (clip.watermark.enabled && clip.watermark.source === 'teks' && clip.watermark.text?.trim() ? clip.watermark.text.trim() : '');
 
-/** Lama judul hook tampil di awal klip (detik). */
+/** Lama judul hook tampil di awal klip (detik), bawaan. */
 export const HOOK_DUR = 3;
+/** Lama judul hook klip ini (detik). */
+export const hookDurOf = (clip: Clip) => clamp(clip.hookDur ?? HOOK_DUR, 1, 10);
+/** Judul hook dipasang dan ada isinya. */
+export const hookOn = (clip: Clip) => !!clip.hookTitle && !!stripMarks(clip.hook);
+
+/** Tata letak judul hook gaya referensi: huruf biasa, rata tengah di bawah tengah layar, frasa kunci disorot kotak biru keabuan. */
+export function hookRefLayout(clip: Clip, W: number, H: number): RefTitle {
+  const vertical = H > W;
+  const ch = clip.channel ? CHANNELS[clip.channel] : null;
+  const cy = vertical ? 0.665 : 0.7;
+  return layoutRefTitle(clip.hook.trim(), 'funnel', W, H, {
+    fs: W * (vertical ? 0.064 : 0.04), maxW: W * (vertical ? Math.min(0.84, (ch?.safe.right ?? 0.92) * 2 - 1 + 0.08) : 0.66), cy,
+  });
+}
+
+/** Warna kotak sorotan judul/label gaya referensi. */
+export const refAccent = (clip: Clip) => (clip.channel ? CHANNELS[clip.channel].accent : REF_ACCENT);
+
+/** Tata letak label nama narasumber (lower third): kotak biru keabuan, teks putih rata tengah, di atas subtitle. */
+export function nameTagLayout(clip: Clip, W: number, H: number): { lines: string[]; fs: number; lh: number; cx: number; top: number; bw: number; bh: number; padX: number; padY: number } | null {
+  const t = clip.nameTag;
+  if (!t || !t.enabled || !t.text.trim()) return null;
+  const lines = t.text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const vertical = H > W;
+  let fs = W * (vertical ? 0.036 : 0.022);
+  const maxW = W * 0.8;
+  const widest = () => Math.max(...lines.map((l) => measureEm(l, 'funnel'))) * fs;
+  while (widest() > maxW && fs > W * 0.015) fs *= 0.94;
+  const lh = fs * 1.12;
+  const padX = fs * 0.4, padY = fs * 0.28;
+  const bw = widest() + padX * 2, bh = lh * lines.length + padY * 2;
+  const cy = H * (vertical ? 0.625 : 0.66);
+  return { lines, fs, lh, cx: W / 2, top: cy - bh / 2, bw, bh, padX, padY };
+}
+
+/** Label nama tampil pada detik hasil ini? */
+export function nameTagAt(clip: Clip, rel: number): boolean {
+  const t = clip.nameTag;
+  return !!t && t.enabled && !!t.text.trim() && rel >= t.s && rel < t.s + t.d;
+}
 
 /** Tata letak judul hook: di atas, dalam area aman channel. Ukuran dalam piksel. */
 export function hookLayout(clip: Clip, W: number, H: number): { lines: string[]; fs: number; cx: number; top: number; lh: number; padX: number; padY: number; font: FontKey } {
   const ch = clip.channel ? CHANNELS[clip.channel] : null;
   const font: FontKey = ch ? 'funnel' : clip.subs.font;
-  const text = clip.hook.trim();
+  const text = stripMarks(clip.hook);
   const vertical = H > W;
   const maxW = W * (vertical ? 0.78 : 0.7);
   // pecah jadi maksimal 3 baris, ukuran menyesuaikan
@@ -225,6 +281,11 @@ export function hookLayout(clip: Clip, W: number, H: number): { lines: string[];
 }
 
 function hookBox(clip: Clip, W: number, H: number): Rect {
+  if (clip.hookStyle === 'referensi') {
+    const R = hookRefLayout(clip, W, H);
+    const wmax = Math.max(...R.rows.map((r) => r.words.length ? r.words[r.words.length - 1].cx + r.words[r.words.length - 1].width / 2 - (r.words[0].cx - r.words[0].width / 2) : 0));
+    return { x0: (W / 2 - wmax / 2) / W, x1: (W / 2 + wmax / 2) / W, y0: R.top / H, y1: R.bottom / H };
+  }
   const L = hookLayout(clip, W, H);
   const wmax = Math.max(...L.lines.map((x) => measureEm(x, L.font) * L.fs)) + L.padX * 2;
   return { x0: (L.cx - wmax / 2) / W, x1: (L.cx + wmax / 2) / W, y0: (L.top - L.padY) / H, y1: (L.top + L.lh * L.lines.length + L.padY) / H };
@@ -258,14 +319,15 @@ export const FONT_FILES: Record<FontKey, { file: string; family: string; bold: b
 
 export function hasAssContent(clip: Clip): boolean {
   return (clip.subs.enabled && clipLines(clip).length > 0) || clip.overlays.some((o) => o.text.trim()) || (clip.credit && !!clip.channel)
-    || (!!clip.hookTitle && !!clip.hook.trim()) || !!wmText(clip);
+    || hookOn(clip) || !!wmText(clip) || !!(clip.nameTag?.enabled && clip.nameTag.text.trim());
 }
 
 /** Font yang dipakai berkas ASS (untuk disalin ke ffmpeg). */
 export function assFonts(clip: Clip): FontKey[] {
   const out = new Set<FontKey>([clip.subs.font]);
   if ((clip.credit && clip.channel) || wmText(clip)) out.add('geist');
-  if (clip.hookTitle && clip.hook.trim()) out.add(clip.channel ? 'funnel' : clip.subs.font);
+  if (hookOn(clip)) out.add(clip.channel || clip.hookStyle === 'referensi' ? 'funnel' : clip.subs.font);
+  if (clip.nameTag?.enabled && clip.nameTag.text.trim()) out.add('funnel');
   return [...out];
 }
 
@@ -276,13 +338,16 @@ function dynamicEvents(clip: Clip, W: number, H: number, srcW: number, srcH: num
   const color = hexToAss(sub.color);
   const ch = clip.channel ? CHANNELS[clip.channel] : null;
   const accent = hexToAss(ch?.accent ?? sub.hlColor);
+  const hl = hexToAss(sub.hlColor);
   const ev: string[] = [];
   for (const b of layoutClip(clip, W, H, srcW, srcH)) {
     for (const w of b.words) {
       if (w.e - w.s < 0.03) continue;
       const fs = Math.round(w.em * font.assScale);
       const x = Math.round(w.cx), y = Math.round(w.cy);
-      if (sub.style === 'caption') {
+      if (sub.style === 'sorot') {
+        ev.push(`Dialogue: 3,${assTime(w.s)},${assTime(w.e)},Dyn,,0,0,0,,{\\an5\\pos(${x},${y})\\fs${fs}\\c${color}\\fad(80,0)}${esc(w.w)}`);
+      } else if (sub.style === 'caption') {
         if (w.hl) {
           const px = w.em * 0.14, py = w.em * 0.1;
           const bw = Math.round(w.width + px * 2), bh = Math.round(w.em * 1.0 + py * 2);
@@ -295,6 +360,40 @@ function dynamicEvents(clip: Clip, W: number, H: number, srcW: number, srcH: num
         ev.push(`Dialogue: 3,${assTime(w.s)},${assTime(w.e)},Dyn,,0,0,0,,{\\an5\\pos(${x},${y})\\fs${fs}\\c${color}\\fscx86\\fscy86\\t(0,110,\\fscx100\\fscy100)\\fad(60,0)}${esc(w.w)}`);
       }
     }
+    if (sub.style === 'sorot') ev.push(...sorotBoxes(b, hl));
+  }
+  return ev;
+}
+
+/** Jalur kotak bersudut bulat (koordinat drawing ASS). */
+function roundBox(w: number, h: number, r: number): string {
+  r = Math.min(r, h / 2, w / 2);
+  const W = Math.round(w), H = Math.round(h), R = Math.round(r);
+  return `m ${R} 0 l ${W - R} 0 b ${W} 0 ${W} 0 ${W} ${R} l ${W} ${H - R} b ${W} ${H} ${W} ${H} ${W - R} ${H} l ${R} ${H} b 0 ${H} 0 ${H} 0 ${H - R} l 0 ${R} b 0 0 0 0 ${R} 0`;
+}
+
+/** Ukuran kotak sorotan gaya 'sorot' untuk satu kata (piksel). */
+export const sorotBox = (w: { width: number; em: number }) => ({ bw: w.width + w.em * 0.3, bh: w.em * 1.18, r: w.em * 0.16 });
+
+/** Kotak sorotan gaya 'sorot': pindah ke kata yang sedang diucapkan, bergeser halus dari kata sebelumnya. */
+function sorotBoxes(b: LBlock, color: string): string[] {
+  const ev: string[] = [];
+  const ws = b.words;
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i];
+    const s = i === 0 ? b.s : w.ts;
+    const e = i + 1 < ws.length ? Math.max(s, ws[i + 1].ts) : b.e;
+    if (e - s < 0.02) continue;
+    const { bw, bh, r } = sorotBox(w);
+    const x = Math.round(w.cx), y = Math.round(w.cy);
+    let anim = `\\pos(${x},${y})`;
+    if (i > 0) {
+      const p = ws[i - 1];
+      const pb = sorotBox(p);
+      const k = Math.round((pb.bw / bw) * 100);
+      anim = `\\move(${Math.round(p.cx)},${Math.round(p.cy)},${x},${y},0,140)\\fscx${k}\\t(0,140,\\fscx100)`;
+    }
+    ev.push(`Dialogue: 2,${assTime(s)},${assTime(e)},Dyn,,0,0,0,,{\\an5${anim}\\p1\\bord0\\shad0\\blur0.6\\c${color}\\alpha&H33&${i === 0 ? '\\fad(80,0)' : ''}}${roundBox(bw, bh, r)}{\\p0}`);
   }
   return ev;
 }
@@ -344,7 +443,7 @@ export function toAss(clip: Clip, W: number, H: number, srcW = 1920, srcH = 1080
   if (sub.enabled && isDynamic(clip)) {
     events.push(...dynamicEvents(clip, W, H, srcW, srcH));
   } else if (sub.enabled) {
-    for (const l of clipLines(clip)) {
+    for (const l of shownLines(clip)) {
       let text: string;
       if (sub.style === 'karaoke' && l.words?.length) {
         const ws = l.words;
@@ -374,11 +473,42 @@ export function toAss(clip: Clip, W: number, H: number, srcW = 1920, srcH = 1080
     events.push(`Dialogue: 1,${assTime(s)},${assTime(e)},${o.bg ? 'OvBox' : 'Ov'},,0,0,0,,${overlayTags(o, W, H)}${esc(o.text)}`);
   }
 
+  // judul hook gaya referensi: teks putih rata tengah, frasa kunci di atas kotak biru keabuan
+  if (hookOn(clip) && clip.hookStyle === 'referensi') {
+    const R = hookRefLayout(clip, W, H);
+    const hf = FONT_FILES.funnel;
+    const end = assTime(Math.min(dur, hookDurOf(clip)));
+    const acc = hexToAss(refAccent(clip));
+    for (const run of R.runs) {
+      const bw = Math.round(run.x1 - run.x0), bh = Math.round(R.lh * 0.98);
+      events.push(`Dialogue: 5,${assTime(0)},${end},Hook,,0,0,0,,{\\an7\\pos(${Math.round(run.x0)},${Math.round(run.cy - bh / 2)})\\p1\\bord0\\shad0\\c${acc}\\alpha&H33&\\fad(200,250)}m 0 0 l ${bw} 0 ${bw} ${bh} 0 ${bh}{\\p0}`);
+    }
+    for (const row of R.rows) {
+      for (const w of row.words) {
+        events.push(`Dialogue: 6,${assTime(0)},${end},Hook,,0,0,0,,{\\an5\\pos(${Math.round(w.cx)},${Math.round(row.cy)})\\fn${hf.family}\\fs${Math.round(R.fs * hf.assScale)}\\bord0\\shad${Math.max(1, Math.round(R.fs * 0.04))}\\4c&H000000&\\4a&H70&\\fad(200,250)}${esc(w.w)}`);
+      }
+    }
+  }
+
+  // label nama narasumber (lower third)
+  const tag = nameTagLayout(clip, W, H);
+  if (tag && clip.nameTag) {
+    const s = clamp(clip.nameTag.s, 0, dur), e = clamp(clip.nameTag.s + clip.nameTag.d, 0, dur);
+    if (e - s > 0.1) {
+      const hf = FONT_FILES.funnel;
+      const acc = hexToAss(refAccent(clip));
+      events.push(`Dialogue: 5,${assTime(s)},${assTime(e)},Hook,,0,0,0,,{\\an7\\pos(${Math.round(tag.cx - tag.bw / 2)},${Math.round(tag.top)})\\p1\\bord0\\shad0\\c${acc}\\alpha&H40&\\fad(200,200)}m 0 0 l ${Math.round(tag.bw)} 0 ${Math.round(tag.bw)} ${Math.round(tag.bh)} 0 ${Math.round(tag.bh)}{\\p0}`);
+      tag.lines.forEach((ln, i) => {
+        events.push(`Dialogue: 6,${assTime(s)},${assTime(e)},Hook,,0,0,0,,{\\an5\\pos(${Math.round(tag.cx)},${Math.round(tag.top + tag.padY + tag.lh * (i + 0.5))})\\fn${hf.family}\\fs${Math.round(tag.fs * hf.assScale)}\\bord0\\shad0\\fad(200,200)}${esc(ln)}`);
+      });
+    }
+  }
+
   // judul hook di 3 detik awal
-  if (clip.hookTitle && clip.hook.trim()) {
+  if (hookOn(clip) && clip.hookStyle !== 'referensi') {
     const L = hookLayout(clip, W, H);
     const hf = FONT_FILES[L.font];
-    const end = assTime(Math.min(dur, HOOK_DUR));
+    const end = assTime(Math.min(dur, hookDurOf(clip)));
     L.lines.forEach((ln, i) => {
       const t = ln;
       const w = measureEm(t, L.font) * L.fs + L.padX * 2;

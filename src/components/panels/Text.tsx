@@ -1,18 +1,19 @@
 import { useRef, useState } from 'react';
 import { Plus, RefreshCw, Save, Trash2, Type, Upload, X } from 'lucide-react';
-import type { ChannelId, Clip, Corner, FontKey, Placement, SubLine, SubPosition, SubStyleName, TextOverlay } from '../../types';
+import type { ChannelId, Clip, Corner, FontKey, HookStyle, NameTag, Placement, SubLine, SubPosition, SubStyleName, TextOverlay } from '../../types';
 import { CHANNEL_LIST, channelPatch } from '../../lib/channels';
 import { toast, useApp, usePlayhead, useSettings } from '../../store';
 import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
-import { FONT_FILES, regenSubs, replaceWordEverywhere, updateLineText } from '../../lib/subtitles';
+import { FONT_FILES, hookDurOf, regenSubs, replaceWordEverywhere, updateLineText } from '../../lib/subtitles';
 import { builtinPresets, presetOf, sameLook, subsWithPreset, type CaptionPreset } from '../../lib/presets';
 import { fmtTime, uid } from '../../lib/utils';
 import { seek } from '../../lib/player';
-import { partsOf } from '../../lib/segments';
+import { outDuration, partsOf, srcToOut } from '../../lib/segments';
 
 const STYLES: { v: SubStyleName; label: string }[] = [
   { v: 'dinamis', label: 'Dinamis' }, { v: 'caption', label: 'Caption' }, { v: 'karaoke', label: 'Karaoke' },
   { v: 'kotak', label: 'Kotak' }, { v: 'garis', label: 'Garis' }, { v: 'minimal', label: 'Minimal' },
+  { v: 'sorot', label: 'Sorot geser' },
 ];
 
 const PLACES: { v: Placement; label: string }[] = [
@@ -103,7 +104,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
                     {p.uppercase ? p.name.toLocaleUpperCase('id-ID') : p.name}
                   </span>
                   <span className={`flex items-center gap-1 text-[10px] ${on ? 'text-white/80' : 'text-mute'}`}>
-                    <span className="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-black/20" style={{ background: p.style === 'karaoke' || p.style === 'caption' ? p.hlColor : p.color }} />
+                    <span className="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-black/20" style={{ background: p.style === 'karaoke' || p.style === 'caption' || p.style === 'sorot' ? p.hlColor : p.color }} />
                     {FONT_FILES[p.font].label} · {p.maxWords} kata
                   </span>
                 </button>
@@ -141,11 +142,14 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         {subs.style === 'caption' && (
           <p className="text-xs text-mute">Subtitle kecil di sepertiga bawah dengan satu kata kunci disorot kotak.</p>
         )}
+        {subs.style === 'sorot' && (
+          <p className="text-xs text-mute">Gaya video referensi: satu baris kapital di sepertiga bawah, kotak sorotan bersudut bulat bergeser ke kata yang sedang diucapkan.</p>
+        )}
         <Toggle checked={subs.uppercase} onChange={(v) => set({ uppercase: v })} label="Huruf kapital semua" />
         <Field label="Huruf">
           <Seg<FontKey> value={subs.font} onChange={(v) => set({ font: v })} options={(Object.keys(FONT_FILES) as FontKey[]).map((k) => ({ v: k, label: FONT_FILES[k].label }))} />
         </Field>
-        {subs.style === 'dinamis' || subs.style === 'caption' ? (
+        {subs.style === 'dinamis' || subs.style === 'caption' || subs.style === 'sorot' ? (
           <Field label="Posisi" hint={subs.placement === 'auto' ? 'Otomatis: ditaruh di ruang kosong di samping narasumber dan berpindah-pindah tiap kalimat. Bisa diatur per baris di bawah.' : undefined}>
             <select className="field" value={subs.placement} onChange={(e) => set({ placement: e.target.value as Placement })}>
               {PLACES.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}
@@ -161,7 +165,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
         />
         <div className="grid grid-cols-2 gap-3">
           <ColorInput label="Warna teks" value={subs.color} onChange={(v) => set({ color: v })} swatches={['#FFFFFF', '#FFD60A', '#00E5E3']} />
-          {(subs.style === 'karaoke' || (subs.style === 'caption' && !clip.channel)) && <ColorInput label="Warna sorotan" value={subs.hlColor} onChange={(v) => set({ hlColor: v })} swatches={['#FFD60A', '#00E5E3', '#FF3B6B']} />}
+          {(subs.style === 'karaoke' || subs.style === 'sorot' || (subs.style === 'caption' && !clip.channel)) && <ColorInput label="Warna sorotan" value={subs.hlColor} onChange={(v) => set({ hlColor: v })} swatches={['#9CACBC', '#FFD60A', '#00E5E3', '#FF3B6B']} />}
         </div>
         <Slider
           label="Kata per baris" value={subs.maxWords} min={1} max={8}
@@ -197,7 +201,7 @@ export function SubtitlePanel({ clip }: { clip: Clip }) {
               <div className="mb-1 flex items-center justify-between">
                 <button className="text-xs font-bold tabular-nums text-primary hover:underline" onClick={() => seek(l.s)}>{fmtTime(l.s, true)}</button>
                 <span className="flex items-center gap-1">
-                  {(subs.style === 'dinamis' || subs.style === 'caption') && (
+                  {(subs.style === 'dinamis' || subs.style === 'caption' || subs.style === 'sorot') && (
                     <select
                       className="rounded-lg border border-line bg-bg px-1 py-0.5 text-[11px] font-bold text-mute" aria-label="Posisi baris ini"
                       value={l.place ?? 'auto'}
@@ -294,6 +298,8 @@ export function TextPanel({ clip }: { clip: Clip }) {
   const setWm = (p: Partial<typeof wm>) => set({ watermark: { ...wm, ...p } });
 
   const chooseChannel = (id: ChannelId | null) => set(channelPatch(clip, id));
+  const tag: NameTag = clip.nameTag ?? { enabled: false, text: '', s: 0, d: 5 };
+  const setTag = (p: Partial<NameTag>) => set({ nameTag: { ...tag, ...p } });
 
   return (
     <div>
@@ -314,15 +320,34 @@ export function TextPanel({ clip }: { clip: Clip }) {
         <p className="text-xs text-mute">Memilih channel juga mengatur subtitle (putih, per kata), fokus narasumber, dan zoom halus sesuai guideline.</p>
       </Section>
 
-      <Section desc="Judul besar yang muncul di awal untuk memancing penonton menonton sampai habis." title="Judul hook di 3 detik awal">
+      <Section desc="Judul besar yang muncul di awal untuk memancing penonton menonton sampai habis." title={`Judul hook di ${hookDurOf(clip)} detik awal`}>
         <Toggle
           checked={!!clip.hookTitle} onChange={(v) => set({ hookTitle: v })} disabled={!clip.hook.trim()}
-          label="Tampilkan judul hook" hint={clip.channel ? 'Huruf Funnel Display di area aman atas, sesuai guideline headline channel.' : 'Teks tebal dengan latar gelap di bagian atas.'}
+          label="Tampilkan judul hook" hint={clip.hookStyle === 'referensi' ? 'Gaya referensi: teks putih rata tengah di bawah wajah, frasa kunci di atas kotak biru keabuan.' : clip.channel ? 'Huruf Funnel Display di area aman atas, sesuai guideline headline channel.' : 'Teks tebal dengan latar gelap di bagian atas.'}
         />
-        <Field label="Isi judul hook">
+        <Field label="Gaya judul">
+          <Seg<HookStyle> value={clip.hookStyle ?? 'kotak'} onChange={(v) => set(v === 'referensi' ? { hookStyle: v, hookDur: clip.hookDur ?? 5, hookHideSubs: clip.hookHideSubs ?? true } : { hookStyle: v })} options={[
+            { v: 'kotak', label: 'Kotak gelap (atas)' }, { v: 'referensi', label: 'Referensi Tekno' },
+          ]} />
+        </Field>
+        <Field label="Isi judul hook" hint={clip.hookStyle === 'referensi' ? 'Tandai frasa yang disorot dengan bintang, misalnya: lindungi *data warga* yang bocor. Tanpa bintang, kata terpanjang yang disorot.' : undefined}>
           <input className="field" value={clip.hook} maxLength={90} placeholder="Tulis judul hook" onChange={(e) => set({ hook: e.target.value, hookTitle: clip.hookTitle || (!clip.hook.trim() && !!e.target.value.trim()) })} />
         </Field>
-        <p className="text-xs text-mute">Subtitle di 3 detik awal otomatis menghindari judul ini.</p>
+        <Slider label="Lama tampil" value={hookDurOf(clip)} min={2} max={8} step={0.5} onChange={(v) => set({ hookDur: v })} format={(v) => `${v} dtk`} />
+        <Toggle checked={!!clip.hookHideSubs} onChange={(v) => set({ hookHideSubs: v })} label="Sembunyikan subtitle selama judul tampil" hint="Seperti video referensi: judul tampil sendiri, subtitle mulai setelah judul hilang." />
+        {!clip.hookHideSubs && <p className="text-xs text-mute">Subtitle selama judul tampil otomatis menghindari judul ini.</p>}
+      </Section>
+
+      <Section desc="Kotak nama dan jabatan narasumber di atas subtitle, seperti di video referensi." title="Label nama narasumber">
+        <Toggle checked={!!tag.enabled} onChange={(v) => setTag({ enabled: v })} label="Tampilkan label nama" />
+        <Field label="Nama dan jabatan" hint="Satu baris per Enter, misalnya nama, jabatan, lalu instansi.">
+          <textarea className="field min-h-[72px] resize-y" value={tag.text} placeholder={'Pratama Persadha,\nChairman Lembaga Riset\nKeamanan Siber CISSReC'} onChange={(e) => setTag({ text: e.target.value, enabled: tag.enabled || (!tag.text.trim() && !!e.target.value.trim()) })} />
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Slider label="Mulai" value={tag.s} min={0} max={Math.max(1, Math.floor(outDuration(clip)))} step={0.5} onChange={(v) => setTag({ s: v })} format={(v) => `${v} dtk`} />
+          <Slider label="Lama tampil" value={tag.d} min={1} max={15} step={0.5} onChange={(v) => setTag({ d: v })} format={(v) => `${v} dtk`} />
+        </div>
+        <button className="btn btn-soft btn-sm" onClick={() => setTag({ s: Math.max(0, Math.round((srcToOut(clip, usePlayhead.getState().t) ?? 0) * 2) / 2) })}>Mulai di posisi playhead</button>
       </Section>
 
       <Section

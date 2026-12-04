@@ -58,7 +58,13 @@ export interface LWord {
   width: number;
   em: number;
   hl: boolean;
+  /** waktu kata diucapkan (detik hasil), dipakai gaya 'sorot' untuk menggeser kotak sorotan */
+  ts: number;
+  te: number;
 }
+
+/** Gaya dengan satu baris kecil di sepertiga bawah (caption dan sorot). */
+export const isBoxed = (style: SubStyleName) => style === 'caption' || style === 'sorot';
 export interface LBlock { words: LWord[]; place: Exclude<Placement, 'auto'>; s: number; e: number }
 
 export interface LayoutOpts {
@@ -81,7 +87,7 @@ function regionOf(o: LayoutOpts): Region {
   const sideY = [0.38, 0.47, 0.56][o.index % 3];
   const r = Math.min(0.93, o.safeRight ?? 0.93);
   const top = o.safeTop ?? 0.1;
-  if (o.style === 'caption') {
+  if (isBoxed(o.style)) {
     const yc = o.place === 'atas' ? top + 0.06 : o.place === 'tengah' ? 0.5 : 0.755;
     return { x0: 0.07, x1: 0.93, yc, align: 'center', maxChars: 28 };
   }
@@ -120,7 +126,7 @@ export function layoutLine(line: SubLine, o: LayoutOpts): LBlock {
     chars += cur.length > 1 ? add : w.w.length;
   }
   if (cur.length) rows.push(cur);
-  if (o.style === 'caption' && rows.length > 2) {
+  if (isBoxed(o.style) && rows.length > 2) {
     // caption maksimal dua baris: gabungkan sisanya
     const rest = rows.splice(1).flat();
     rows.push(rest);
@@ -129,10 +135,12 @@ export function layoutLine(line: SubLine, o: LayoutOpts): LBlock {
   const regionW = (reg.x1 - reg.x0) * W;
   const base = (W * o.size) / 100;
   const space = (r: number) => measureEm(' ', o.font) * r;
-  const rowEmWidth = (r: typeof words) => r.reduce((a, w) => a + measureEm(w.w, o.font), 0) + space(1) * (r.length - 1);
+  // gaya sorot: jarak antar kata lebih lega supaya kotak sorotan tidak menempel ke kata sebelahnya
+  const spF = o.style === 'sorot' ? 2.2 : 1;
+  const rowEmWidth = (r: typeof words) => r.reduce((a, w) => a + measureEm(w.w, o.font), 0) + space(spF) * (r.length - 1);
 
   let ems: number[];
-  if (o.style === 'caption') {
+  if (isBoxed(o.style)) {
     const em = base * 0.81;
     ems = rows.map((r) => Math.min(em, regionW / rowEmWidth(r)));
   } else {
@@ -143,7 +151,7 @@ export function layoutLine(line: SubLine, o: LayoutOpts): LBlock {
     ems = ems.map((e) => Math.min(e, mn * 1.6));
   }
 
-  const gap = o.style === 'caption' ? 1.18 : 1.04;
+  const gap = o.style === 'caption' ? 1.18 : o.style === 'sorot' ? 1.3 : 1.04;
   const heights = ems.map((e) => e * gap);
   const blockH = heights.reduce((a, b) => a + b, 0);
   const top = clamp(reg.yc * H - blockH / 2, (o.safeTop ?? 0.1) * H, (o.safeBottom ?? 0.88) * H - blockH);
@@ -160,15 +168,17 @@ export function layoutLine(line: SubLine, o: LayoutOpts): LBlock {
       const ww = measureEm(w.w, o.font) * em;
       out.push({
         w: w.w,
-        s: o.style === 'caption' ? line.s : clamp(w.s, line.s, line.e),
+        s: isBoxed(o.style) ? line.s : clamp(w.s, line.s, line.e),
         e: line.e,
         cx: x + ww / 2,
         cy: y + heights[ri] / 2,
         width: ww,
         em,
         hl: wi === kw,
+        ts: clamp(w.s, line.s, line.e),
+        te: clamp(w.e, line.s, line.e),
       });
-      x += ww + space(em);
+      x += ww + space(em) * spF;
       wi++;
     }
     y += heights[ri];
@@ -178,7 +188,7 @@ export function layoutLine(line: SubLine, o: LayoutOpts): LBlock {
 
 /** Pilih tempat subtitle: di sisi yang kosong dari wajah narasumber, dan berganti-ganti supaya tidak monoton. */
 export function autoPlace(face: { x: number; y: number } | null, index: number, style: SubStyleName, fallback: Exclude<Placement, 'auto'> = 'bawah'): Exclude<Placement, 'auto'> {
-  if (style === 'caption') return 'bawah';
+  if (isBoxed(style)) return 'bawah';
   if (!face) return index % 4 === 3 ? 'atas' : fallback;
   if (face.x > 0.6) return 'kiri';
   if (face.x < 0.4) return 'kanan';

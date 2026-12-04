@@ -4,7 +4,7 @@ import type { Clip } from '../types';
 import { ASPECT_RATIO } from '../types';
 import { useApp, usePlayhead } from '../store';
 import { player, togglePlay } from '../lib/player';
-import { FONT_FILES, HOOK_DUR, hookLayout, isDynamic, layoutClip, wmText } from '../lib/subtitles';
+import { FONT_FILES, hookDurOf, hookLayout, hookOn, hookRefLayout, isDynamic, layoutClip, nameTagAt, nameTagLayout, refAccent, sorotBox, wmText } from '../lib/subtitles';
 import { mappedParts, outDuration, partsOf, srcToOut } from '../lib/segments';
 import { cropPosAt, splitAt, splitCropAll, splitPos, splitSegments, zoomAt, zoomStarts, type SplitSeg } from '../lib/framing';
 import { CHANNELS, asset } from '../lib/channels';
@@ -265,6 +265,16 @@ export default function Preview({ clip }: { clip: Clip }) {
     [clip.subs, clip.framing, clip.fit, clip.aspect, clip.speed, clip.start, clip.end, clip.extra, clip.channel, fw, fh, video.w, video.h, fontTick, dynamic],
   );
   const shown = blocks.flatMap((b) => b.words.filter((w) => rel >= w.s && rel < w.e));
+  // gaya sorot: kotak di kata yang sedang diucapkan
+  const sorotNow = useMemo(() => {
+    if (clip.subs.style !== 'sorot') return null;
+    const b = blocks.find((x) => rel >= x.s && rel < x.e);
+    if (!b || !b.words.length) return null;
+    let k = 0;
+    b.words.forEach((w, i) => { if (i > 0 && rel >= w.ts) k = i; });
+    const w = b.words[k];
+    return { w, ...sorotBox(w) };
+  }, [blocks, rel, clip.subs.style]);
 
   // bingkai mengikuti narasumber + zoom halus
   const pos = cropPosAt(clip, t, video.w, video.h);
@@ -275,7 +285,10 @@ export default function Preview({ clip }: { clip: Clip }) {
   const splits = useMemo(() => splitSegments(clip), [clip]);
   const splitNow = splitAt(splits, t);
   const splitCrop = useMemo(() => splitCropAll(splits, video.w, video.h), [splits, video.w, video.h]);
-  const hook = clip.hookTitle && clip.hook.trim() && rel < HOOK_DUR ? hookLayout(clip, fw, fh) : null;
+  const hookNow = hookOn(clip) && rel < hookDurOf(clip);
+  const hook = hookNow && clip.hookStyle !== 'referensi' ? hookLayout(clip, fw, fh) : null;
+  const hookRef = hookNow && clip.hookStyle === 'referensi' ? hookRefLayout(clip, fw, fh) : null;
+  const tag = nameTagAt(clip, rel) ? nameTagLayout(clip, fw, fh) : null;
   const wt = wmText(clip);
   const fxList = useMemo(() => allEffects(clip), [clip]);
   const fxs = effectState(fxList, rel);
@@ -341,6 +354,39 @@ export default function Preview({ clip }: { clip: Clip }) {
           </div>
         )}
 
+        {hookRef && (
+          <div className="pointer-events-none absolute inset-0">
+            {hookRef.runs.map((r, i) => (
+              <div key={`r${i}`} className="absolute" style={{ left: r.x0, top: r.cy - (hookRef.lh * 0.98) / 2, width: r.x1 - r.x0, height: hookRef.lh * 0.98, background: `${refAccent(clip)}cc` }} />
+            ))}
+            {hookRef.rows.flatMap((row, ri) => row.words.map((w, i) => (
+              <span
+                key={`${ri}-${i}`} className="absolute whitespace-nowrap text-white"
+                style={{ left: w.cx, top: row.cy, transform: 'translate(-50%,-50%)', fontFamily: FONT_FILES.funnel.css, fontWeight: FONT_FILES.funnel.weight, fontSize: hookRef.fs, lineHeight: 1, textShadow: '0 1px 3px rgba(0,0,0,.45)' }}
+              >{w.w}</span>
+            )))}
+          </div>
+        )}
+
+        {tag && (
+          <div
+            className="pointer-events-none absolute flex flex-col items-center text-white"
+            style={{ left: tag.cx - tag.bw / 2, top: tag.top, width: tag.bw, height: tag.bh, padding: `${tag.padY}px 0`, background: `${refAccent(clip)}bf`, fontFamily: FONT_FILES.funnel.css, fontWeight: FONT_FILES.funnel.weight, fontSize: tag.fs, lineHeight: `${tag.lh}px` }}
+          >
+            {tag.lines.map((l, i) => <span key={i} className="whitespace-nowrap">{l}</span>)}
+          </div>
+        )}
+
+        {sorotNow && (
+          <div
+            className="pointer-events-none absolute"
+            style={{
+              left: sorotNow.w.cx - sorotNow.bw / 2, top: sorotNow.w.cy - sorotNow.bh / 2, width: sorotNow.bw, height: sorotNow.bh, borderRadius: sorotNow.r,
+              background: `${clip.subs.hlColor}cc`, transition: 'left 140ms ease-out, width 140ms ease-out, top 140ms ease-out',
+            }}
+          />
+        )}
+
         {shown.map((w, i) => (
           <span
             key={i}
@@ -349,8 +395,8 @@ export default function Preview({ clip }: { clip: Clip }) {
               left: w.cx, top: w.cy, transform: 'translate(-50%,-50%)',
               fontSize: w.em, lineHeight: 1, fontFamily: font.css, fontWeight: font.weight, color: clip.subs.color,
               textShadow: '0 1px 2px rgba(0,0,0,.55), 0 0 6px rgba(0,0,0,.35)',
-              background: w.hl ? `${ch?.accent ?? clip.subs.hlColor}cc` : undefined,
-              padding: w.hl ? '0.1em 0.14em' : undefined,
+              background: w.hl && clip.subs.style === 'caption' ? `${ch?.accent ?? clip.subs.hlColor}cc` : undefined,
+              padding: w.hl && clip.subs.style === 'caption' ? '0.1em 0.14em' : undefined,
             }}
           >{w.w}</span>
         ))}
@@ -384,7 +430,7 @@ export default function Preview({ clip }: { clip: Clip }) {
           ) : null,
         )}
 
-        {line && (
+        {line && !(hookNow && clip.hookHideSubs) && (
           <div className="pointer-events-none absolute inset-x-0 flex justify-center px-[6%] text-center" style={subPos}>
             <span
               className="leading-tight"

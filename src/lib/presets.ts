@@ -27,6 +27,8 @@ const TEKNO: CaptionPreset[] = [
   { id: 'tekno-bawah', name: 'Tekno Bawah', style: 'dinamis', font: 'geist', size: 5.4, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 4, channel: 'tekno' },
   { id: 'tekno-karaoke', name: 'Tekno Sorot', style: 'karaoke', font: 'geist', size: 5.6, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 4, channel: 'tekno' },
   { id: 'tekno-tenang', name: 'Tekno Tenang', style: 'minimal', font: 'geist', size: 5, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: false, placement: 'auto', position: 'bawah', maxWords: 6, channel: 'tekno' },
+  // dari video referensi: satu baris kapital kecil di sepertiga bawah, kotak #9CACBC bergeser ke kata yang diucapkan
+  { id: 'tekno-referensi', name: 'Tekno Referensi', style: 'sorot', font: 'geist', size: 4.8, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 3, channel: 'tekno' },
 ];
 
 /** 6 preset umum untuk video tanpa channel. */
@@ -37,6 +39,7 @@ const UMUM: CaptionPreset[] = [
   { id: 'umum-bebas-merah', name: 'Bebas Merah', style: 'karaoke', font: 'bebas', size: 8.4, color: '#FFFFFF', hlColor: '#FF4040', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 3 },
   { id: 'umum-satu-kata', name: 'Satu Kata', style: 'dinamis', font: 'montserrat', size: 6.6, color: '#FFFFFF', hlColor: '#FFD60A', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 1 },
   { id: 'umum-caption-hijau', name: 'Caption Hijau', style: 'caption', font: 'poppins', size: 6, color: '#FFFFFF', hlColor: '#22C55E', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 5 },
+  { id: 'umum-sorot-biru', name: 'Sorot Bergeser', style: 'sorot', font: 'geist', size: 4.8, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 3 },
 ];
 
 /** Preset bawaan untuk klip: preset channel kalau klipnya punya channel, kalau tidak preset umum. */
@@ -54,7 +57,7 @@ export function presetOf(subs: SubSettings, name: string, id: string): CaptionPr
 export function sameLook(subs: SubSettings, p: CaptionPreset): boolean {
   return subs.style === p.style && subs.font === p.font && Math.abs(subs.size - p.size) < 0.05 && subs.color.toUpperCase() === p.color.toUpperCase()
     && subs.uppercase === p.uppercase && subs.placement === p.placement && subs.maxWords === p.maxWords
-    && (subs.style !== 'karaoke' && subs.style !== 'caption' ? true : subs.hlColor.toUpperCase() === p.hlColor.toUpperCase());
+    && (subs.style !== 'karaoke' && subs.style !== 'caption' && subs.style !== 'sorot' ? true : subs.hlColor.toUpperCase() === p.hlColor.toUpperCase());
 }
 
 /** Subtitle baru setelah preset dipakai (baris dibuat ulang kalau jumlah kata per baris berubah dan belum disunting). */
