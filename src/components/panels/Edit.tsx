@@ -161,7 +161,7 @@ export function InfoPanel({ clip }: { clip: Clip }) {
         }
       >
         <Field label="Judul"><input className="field" value={clip.title} maxLength={120} onChange={(e) => updateClip(clip.id, { title: e.target.value })} /></Field>
-        <Field label="Teks pembuka di layar" hint="Muncul di 3 detik pertama kalau kamu tambahkan lewat tab Teks.">
+        <Field label="Teks pembuka di layar" hint="Muncul di detik-detik pertama kalau kamu tambahkan lewat tab Teks.">
           <input className="field" value={clip.hook} maxLength={120} onChange={(e) => updateClip(clip.id, { hook: e.target.value })} />
         </Field>
         <Field label="Deskripsi"><textarea className="field min-h-[84px] resize-y" value={clip.description} onChange={(e) => updateClip(clip.id, { description: e.target.value })} /></Field>

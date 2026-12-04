@@ -200,7 +200,7 @@ function SetupPanel() {
             {opts.useAi && (
               <Toggle
                 checked={!!opts.aida} onChange={(v) => set({ aida: v })}
-                label="Judul hook gaya AIDA di 3 detik awal"
+                label="Judul hook gaya AIDA di detik awal"
                 hint="AI menulis judul hook yang memancing rasa penasaran dan menampilkannya di awal klip. Bisa diubah atau dimatikan di editor."
               />
             )}

@@ -1,21 +1,18 @@
 import type { Clip, CoverSettings } from '../types';
 import { DEFAULT_COVER } from './clipDefaults';
 import { clamp } from './utils';
-import { layoutRefTitle, stripMarks } from './reftitle';
+import { layoutRefTitle } from './reftitle';
 import { loadSubFonts } from './sublayout';
 import { asset, CHANNELS } from './channels';
 
-export const coverOf = (c: Clip): CoverSettings => ({ ...DEFAULT_COVER, ...(c.cover || {}) });
+/** Pengaturan sampul. Satu-satunya desain sampul adalah gaya referensi. */
+export const coverOf = (c: Clip): CoverSettings => ({ ...DEFAULT_COVER, ...(c.cover || {}), template: 'referensi' });
 
 export function coverText(c: Clip): string {
   const cv = coverOf(c);
   const raw = (cv.text ?? (c.hook || c.title) ?? '').trim();
-  if (cv.text !== null) return cv.template === 'referensi' ? raw : stripMarks(raw);
-  if (cv.template !== 'referensi') {
-    const words = stripMarks(raw).split(/\s+/);
-    return words.length > 9 ? words.slice(0, 9).join(' ') + '…' : stripMarks(raw);
-  }
-  // gaya referensi muat sampai 3 baris judul (sekitar 12 kata)
+  if (cv.text !== null) return raw;
+  // judul referensi muat sampai 3 baris (sekitar 12 kata)
   const words = raw.split(/\s+/);
   return words.length > 12 ? words.slice(0, 12).join(' ') + '…' : raw;
 }
@@ -196,45 +193,7 @@ export function getChannelLogo(path: string): Promise<HTMLImageElement | null> {
 
 /** Logo yang dipakai sampul klip ini. */
 export function coverLogo(clip: Clip): Promise<HTMLImageElement | null> {
-  return coverOf(clip).template === 'referensi' && clip.channel ? getChannelLogo(CHANNELS[clip.channel].logo) : getLogo();
-}
-
-const FONT = (px: number) => `800 ${px}px ClipMontserrat, 'Nunito Variable', sans-serif`;
-
-function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
-  const lines: string[] = [];
-  let cur = '';
-  for (const w of text.split(/\s+/).filter(Boolean)) {
-    const test = cur ? `${cur} ${w}` : w;
-    if (!cur || ctx.measureText(test).width <= maxW) cur = test;
-    else { lines.push(cur); cur = w; }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
-function fit(ctx: CanvasRenderingContext2D, text: string, W: number, base: number, maxLines: number, widthFactor = 0.84) {
-  const maxW = W * widthFactor;
-  let size = base;
-  let lines: string[] = [];
-  for (;;) {
-    ctx.font = FONT(size);
-    lines = wrap(ctx, text, maxW);
-    const tooWide = lines.some((l) => ctx.measureText(l).width > maxW);
-    if ((lines.length <= maxLines && !tooWide) || size < W * 0.04) break;
-    size *= 0.93;
-  }
-  return { size, lines };
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+  return clip.channel ? getChannelLogo(CHANNELS[clip.channel].logo) : getLogo();
 }
 
 export function drawCover(
@@ -247,80 +206,12 @@ export function drawCover(
   ctx.save();
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  ctx.filter = cv.template === 'referensi' ? 'brightness(0.86) contrast(1.16) saturate(0.88)' : 'contrast(1.08) saturate(1.15)';
+  // gelap sinematik seperti video referensi
+  ctx.filter = 'brightness(0.86) contrast(1.16) saturate(0.88)';
   ctx.drawImage(src, (sw - cw) * cv.focusX, (sh - ch) * cv.focusY, cw, ch, 0, 0, W, H);
   ctx.filter = 'none';
   ctx.restore();
-
-  // bayangan halus di atas supaya logo tetap terbaca
-  const top = ctx.createLinearGradient(0, 0, 0, H * 0.22);
-  top.addColorStop(0, 'rgba(0,0,0,.4)'); top.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = top; ctx.fillRect(0, 0, W, H * 0.22);
-
-  const text = coverText(clip);
-  const vertical = H >= W;
-  const margin = W * 0.07;
-
-  if (cv.template === 'referensi') {
-    drawReferensi(ctx, clip, W, H, text, logo);
-    return;
-  }
-
-  if (cv.template === 'bawah' && text) {
-    const g = ctx.createLinearGradient(0, H * (vertical ? 0.36 : 0.3), 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.9)');
-    ctx.fillStyle = g; ctx.fillRect(0, H * 0.3, W, H * 0.7);
-    const { size, lines } = fit(ctx, text.toUpperCase(), W, W * 0.115 * cv.textSize * (vertical ? 1 : 0.6), vertical ? 4 : 3);
-    ctx.font = FONT(size);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    const lh = size * 1.12;
-    const blockH = lines.length * lh;
-    const y0 = H - margin * (vertical ? 1.9 : 1.2) - blockH;
-    // garis aksen merah kumparan
-    ctx.fillStyle = '#ED1847';
-    roundRect(ctx, margin, y0 - size * 0.45, W * 0.14, Math.max(6, size * 0.14), size * 0.07); ctx.fill();
-    lines.forEach((l, i) => {
-      const y = y0 + (i + 1) * lh - size * 0.18;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = size * 0.18;
-      ctx.strokeStyle = 'rgba(0,0,0,.85)';
-      ctx.strokeText(l, margin, y);
-      ctx.fillStyle = lines.length > 1 && i === lines.length - 1 ? cv.accent : cv.color;
-      ctx.fillText(l, margin, y);
-    });
-  } else if (cv.template === 'kotak' && text) {
-    ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.fillRect(0, 0, W, H);
-    const { size, lines } = fit(ctx, text, W, W * 0.095 * cv.textSize * (vertical ? 1 : 0.62), vertical ? 4 : 3, 0.7);
-    ctx.font = FONT(size);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    const lh = size * 1.18;
-    const pad = size * 0.55;
-    const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
-    const bw = tw + pad * 2, bh = lines.length * lh + pad * 1.5;
-    const bx = margin, by = H - margin * (vertical ? 2 : 1.3) - bh;
-    ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = size * 0.4; ctx.shadowOffsetY = size * 0.12;
-    ctx.fillStyle = '#00B2B1';
-    roundRect(ctx, bx, by, bw, bh, size * 0.5); ctx.fill();
-    ctx.shadowColor = 'transparent';
-    // pojok merah, mengingatkan pada huruf “u” di logo
-    ctx.fillStyle = '#ED1847';
-    roundRect(ctx, bx - size * 0.15, by - size * 0.15, size * 0.75, size * 0.75, size * 0.3); ctx.fill();
-    ctx.fillStyle = cv.color;
-    lines.forEach((l, i) => ctx.fillText(l, bx + pad, by + pad * 0.75 + (i + 1) * lh - size * 0.22));
-  } else {
-    const g = ctx.createLinearGradient(0, H * 0.7, 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.35)');
-    ctx.fillStyle = g; ctx.fillRect(0, H * 0.7, W, H * 0.3);
-  }
-
-  if (cv.logo && logo) {
-    const lw = W * 0.24;
-    const lhh = (lw * logo.height) / logo.width;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = W * 0.012;
-    ctx.drawImage(logo, W - lw - W * 0.05, W * 0.05, lw, lhh);
-    ctx.restore();
-  }
+  drawReferensi(ctx, clip, W, H, coverText(clip), logo);
 }
 
 /**

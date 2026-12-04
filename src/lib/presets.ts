@@ -19,27 +19,14 @@ export interface CaptionPreset {
   channel?: ChannelId;
 }
 
-/** 6 preset yang mengikuti guideline kumparanTEKNO: Geist ExtraBold putih, sorotan #9CACBC. */
+/** Satu-satunya preset: gaya video referensi kumparanTEKNO (Geist kapital, kotak #9CACBC bergeser ke kata yang diucapkan). */
 const TEKNO: CaptionPreset[] = [
-  { id: 'tekno-dinamis', name: 'Tekno Dinamis', style: 'dinamis', font: 'geist', size: 6.2, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 3, channel: 'tekno' },
-  { id: 'tekno-caption', name: 'Tekno Caption', style: 'caption', font: 'geist', size: 6.2, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 5, channel: 'tekno' },
-  { id: 'tekno-satu', name: 'Tekno Satu Kata', style: 'dinamis', font: 'geist', size: 6.6, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 1, channel: 'tekno' },
-  { id: 'tekno-bawah', name: 'Tekno Bawah', style: 'dinamis', font: 'geist', size: 5.4, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 4, channel: 'tekno' },
-  { id: 'tekno-karaoke', name: 'Tekno Sorot', style: 'karaoke', font: 'geist', size: 5.6, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 4, channel: 'tekno' },
-  { id: 'tekno-tenang', name: 'Tekno Tenang', style: 'minimal', font: 'geist', size: 5, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: false, placement: 'auto', position: 'bawah', maxWords: 6, channel: 'tekno' },
-  // dari video referensi: satu baris kapital kecil di sepertiga bawah, kotak #9CACBC bergeser ke kata yang diucapkan
   { id: 'tekno-referensi', name: 'Tekno Referensi', style: 'sorot', font: 'geist', size: 4.8, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 3, channel: 'tekno' },
 ];
 
-/** 6 preset umum untuk video tanpa channel. */
+/** Untuk video tanpa channel: gaya yang sama. */
 const UMUM: CaptionPreset[] = [
-  { id: 'umum-tegas-kuning', name: 'Tegas Kuning', style: 'karaoke', font: 'montserrat', size: 6.6, color: '#FFFFFF', hlColor: '#FFD60A', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 3 },
-  { id: 'umum-putih-bersih', name: 'Putih Bersih', style: 'minimal', font: 'poppins', size: 5.4, color: '#FFFFFF', hlColor: '#FFFFFF', uppercase: false, placement: 'auto', position: 'bawah', maxWords: 4 },
-  { id: 'umum-kotak-hitam', name: 'Kotak Hitam', style: 'kotak', font: 'montserrat', size: 5.6, color: '#FFFFFF', hlColor: '#FFD60A', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 3 },
-  { id: 'umum-bebas-merah', name: 'Bebas Merah', style: 'karaoke', font: 'bebas', size: 8.4, color: '#FFFFFF', hlColor: '#FF4040', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 3 },
-  { id: 'umum-satu-kata', name: 'Satu Kata', style: 'dinamis', font: 'montserrat', size: 6.6, color: '#FFFFFF', hlColor: '#FFD60A', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 1 },
-  { id: 'umum-caption-hijau', name: 'Caption Hijau', style: 'caption', font: 'poppins', size: 6, color: '#FFFFFF', hlColor: '#22C55E', uppercase: true, placement: 'auto', position: 'bawah', maxWords: 5 },
-  { id: 'umum-sorot-biru', name: 'Sorot Bergeser', style: 'sorot', font: 'geist', size: 4.8, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 3 },
+  { id: 'umum-sorot-biru', name: 'Referensi', style: 'sorot', font: 'geist', size: 4.8, color: '#FFFFFF', hlColor: '#9CACBC', uppercase: true, placement: 'bawah', position: 'bawah', maxWords: 3 },
 ];
 
 /** Preset bawaan untuk klip: preset channel kalau klipnya punya channel, kalau tidak preset umum. */

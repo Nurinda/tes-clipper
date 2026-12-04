@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, ImageIcon, Locate, Sparkles, Wand2 } from 'lucide-react';
-import type { Clip, CoverSettings, CoverTemplate } from '../../types';
+import type { Clip, CoverSettings } from '../../types';
 import { toast, useApp, usePlayhead, useSettings, chatCred } from '../../store';
-import { ColorInput, Field, Section, Seg, Slider, Toggle } from '../ui';
+import { ColorInput, Field, Section, Slider, Toggle } from '../ui';
 import { coverLogo, coverOf, coverText, drawCover, ensureFonts, getFrame, pickCandidates, renderCoverBlob, type Candidate } from '../../lib/cover';
-import { REF_ACCENT } from '../../lib/reftitle';
 import { outputSize } from '../../lib/ffargs';
 import { rewriteCoverText } from '../../lib/rewrite';
 import { downloadBlob, fmtTime, slug } from '../../lib/utils';
@@ -28,12 +27,6 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
 
   useEffect(() => { setCands([]); }, [clip.id]);
 
-  // template referensi memakai sorotan biru keabuan; template lain kembali ke kuning bawaan kalau warnanya belum diubah
-  const chooseTemplate = (v: CoverTemplate) => {
-    if (v === 'referensi' && cv.accent.toUpperCase() === '#FFD60A') set({ template: v, accent: REF_ACCENT });
-    else if (cv.template === 'referensi' && v !== 'referensi' && cv.accent.toUpperCase() === REF_ACCENT) set({ template: v, accent: '#FFD60A' });
-    else set({ template: v });
-  };
 
   useEffect(() => {
     if (!file || !canvas.current) return;
@@ -117,32 +110,21 @@ export default function CoverPanel({ clip }: { clip: Clip }) {
       </Section>
 
       <Section desc="Judul singkat di sampul, warna, dan logo." title="Teks dan gaya">
-        <Field label="Template">
-          <Seg<CoverTemplate> value={cv.template} onChange={chooseTemplate} options={[
-            { v: 'bawah', label: 'Judul bawah' }, { v: 'kotak', label: 'Kotak teal' }, { v: 'minimal', label: 'Tanpa teks' }, { v: 'referensi', label: 'Referensi Tekno' },
-          ]} />
+        <p className="text-xs text-mute">Desain mengikuti sampul referensi: gambar gelap sinematik, judul putih rata tengah di bawah wajah, frasa kunci di atas kotak biru keabuan, logo di kanan atas, kredit aset tegak di kiri.</p>
+        <Field label="Teks sampul" hint="Tandai frasa yang disorot dengan bintang, misalnya: Urgent lembaga PDP dibentuk buat lindungi *data warga* yang bocor. Tanpa bintang, kata terpanjang yang disorot.">
+          <textarea className="field min-h-[72px] resize-y" value={cv.text ?? coverText(clip)} onChange={(e) => set({ text: e.target.value })} />
         </Field>
-        {cv.template === 'referensi' && (
-          <p className="text-xs text-mute">Meniru sampul referensi: gambar gelap sinematik, judul putih rata tengah di bawah wajah, frasa kunci di atas kotak biru keabuan, logo di kanan atas, kredit aset tegak di kiri.</p>
-        )}
-        {cv.template !== 'minimal' && (
-          <>
-            <Field label="Teks sampul" hint={cv.template === 'referensi' ? 'Tandai frasa yang disorot dengan bintang, misalnya: Urgent lembaga PDP dibentuk buat lindungi *data warga* yang bocor. Tanpa bintang, kata terpanjang yang disorot.' : 'Singkat lebih kuat. Kosongkan lalu klik “Otomatis” untuk memakai teks pembuka atau judul klip.'}>
-              <textarea className="field min-h-[72px] resize-y" value={cv.text ?? coverText(clip)} onChange={(e) => set({ text: e.target.value })} />
-            </Field>
-            <div className="grid grid-cols-2 gap-2">
-              <button className="btn btn-soft btn-sm" disabled={cv.text === null} onClick={() => set({ text: null })}>Otomatis</button>
-              <button className="btn btn-soft btn-sm" disabled={!ai.cred.key || !project?.transcript || aiBusy} onClick={aiText}><Sparkles size={14} /> {aiBusy ? 'Menulis…' : 'Tulis dengan AI'}</button>
-            </div>
-            <Slider label="Ukuran huruf" value={cv.textSize} min={0.6} max={1.4} step={0.02} onChange={(v) => set({ textSize: v })} format={(v) => `${Math.round(v * 100)}%`} />
-            <div className="grid grid-cols-2 gap-3">
-              <ColorInput label="Warna teks" value={cv.color} onChange={(v) => set({ color: v })} swatches={['#FFFFFF', '#000000']} />
-              <ColorInput label="Warna sorotan" value={cv.accent} onChange={(v) => set({ accent: v })} swatches={['#9CACBC', '#FFD60A', '#00E5E3', '#ED1847']} />
-            </div>
-          </>
-        )}
-        <Toggle checked={cv.logo} onChange={(v) => set({ logo: v })} label={cv.template === 'referensi' && clip.channel ? 'Tampilkan logo channel' : 'Tampilkan logo kumparan'} />
-        {cv.template === 'referensi' && <Toggle checked={cv.credit ?? true} onChange={(v) => set({ credit: v })} label="Kredit aset tegak di kiri" />}
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn btn-soft btn-sm" disabled={cv.text === null} onClick={() => set({ text: null })}>Otomatis</button>
+          <button className="btn btn-soft btn-sm" disabled={!ai.cred.key || !project?.transcript || aiBusy} onClick={aiText}><Sparkles size={14} /> {aiBusy ? 'Menulis…' : 'Tulis dengan AI'}</button>
+        </div>
+        <Slider label="Ukuran huruf" value={cv.textSize} min={0.6} max={1.4} step={0.02} onChange={(v) => set({ textSize: v })} format={(v) => `${Math.round(v * 100)}%`} />
+        <div className="grid grid-cols-2 gap-3">
+          <ColorInput label="Warna teks" value={cv.color} onChange={(v) => set({ color: v })} swatches={['#FFFFFF']} />
+          <ColorInput label="Warna sorotan" value={cv.accent} onChange={(v) => set({ accent: v })} swatches={['#9CACBC']} />
+        </div>
+        <Toggle checked={cv.logo} onChange={(v) => set({ logo: v })} label={clip.channel ? 'Tampilkan logo channel' : 'Tampilkan logo kumparan'} />
+        <Toggle checked={cv.credit ?? true} onChange={(v) => set({ credit: v })} label="Kredit aset tegak di kiri" />
       </Section>
     </div>
   );

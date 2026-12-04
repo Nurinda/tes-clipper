@@ -4,7 +4,7 @@ import { toast, useApp } from '../../store';
 import { Section } from '../ui';
 import { TEMPLATES, applyTemplate, rankTemplates, removeTemplate, type TemplateId } from '../../lib/templates';
 
-/** Tab Template: 5 template siap pakai + "Editan awal". */
+/** Tab Template: template gaya referensi + "Editan awal". */
 export default function TemplatePanel({ clip }: { clip: Clip }) {
   const { updateClip, project } = useApp();
   const ranked = rankTemplates(clip);
@@ -24,7 +24,7 @@ export default function TemplatePanel({ clip }: { clip: Clip }) {
 
   return (
     <div>
-      <Section title="Pilih template" desc="Sekali klik mengatur gaya subtitle, efek, transisi, warna, dan judul hook. Urutan disusun dari isi klip ini, yang paling atas paling cocok.">
+      <Section title="Pilih template" desc="Sekali klik mengatur subtitle, judul pembuka, dan warna sesuai video referensi.">
         <button
           data-template="awal" onClick={reset}
           className={`w-full rounded-2xl border p-3 text-left transition ${!cur ? 'border-primary ring-2 ring-primary/40' : 'border-line hover:border-mute'}`}
@@ -68,7 +68,7 @@ export default function TemplatePanel({ clip }: { clip: Clip }) {
       </Section>
       <Section title="Cara kerja" desc="">
         <ul className="list-disc space-y-1 pl-4 text-xs text-mute">
-          <li>Efek template ditempatkan mengikuti kalimat di klip ini (pertanyaan, angka, tawa, kalimat penting), jadi tiap klip hasilnya berbeda.</li>
+          <li>Template mengikuti video referensi: tanpa efek tambahan, hanya potongan bersih.</li>
           <li>Setelah memilih template, kamu tetap bisa mengubah subtitle, efek, dan warna di tab masing-masing.</li>
           <li>Ganti template kapan saja. "Editan awal" selalu mengembalikan tampilan sebelum template pertama dipakai.</li>
         </ul>

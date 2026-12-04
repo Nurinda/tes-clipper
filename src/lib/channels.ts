@@ -1,4 +1,5 @@
 import type { ChannelId, Clip, ClipKind, FontKey } from '../types';
+import { REF_SUBS } from './look';
 
 /**
  * Daftar channel dan aset branding-nya.
@@ -80,7 +81,7 @@ export const KIND_SHORT: Record<ClipKind, string> = {
 
 export const asset = (p: string) => `${import.meta.env.BASE_URL}${p}`;
 
-/** Gaya bawaan channel: subtitle putih per kata, fokus narasumber, logo, kredit, endtag. */
+/** Gaya bawaan channel: subtitle gaya referensi, fokus narasumber, logo, kredit, endtag. */
 export function channelPatch(clip: Clip, id: ChannelId | null, keepFit = false): Partial<Clip> {
   if (!id) {
     return { channel: null, endtag: false, credit: false, watermark: { ...clip.watermark, source: clip.watermark.source === 'channel' ? 'kumparan-putih' : clip.watermark.source } };
@@ -90,9 +91,8 @@ export function channelPatch(clip: Clip, id: ChannelId | null, keepFit = false):
     channel: id,
     endtag: true,
     credit: true,
-    zoom: clip.zoom === 'mati' ? 'halus' : clip.zoom,
     fit: !keepFit && clip.aspect === '9:16' && (clip.fit === 'blur' || clip.fit === 'crop') ? 'fokus' : clip.fit,
     watermark: { ...clip.watermark, enabled: true, source: 'channel', corner: 'ka', size: ch.logoSize, opacity: ch.logoOpacity },
-    subs: { ...clip.subs, style: 'dinamis', color: '#FFFFFF', uppercase: true, placement: 'auto', font: ch.font, maxWords: Math.min(clip.subs.maxWords, 3) },
+    subs: { ...clip.subs, ...REF_SUBS, maxWords: Math.min(clip.subs.maxWords, REF_SUBS.maxWords) },
   };
 }

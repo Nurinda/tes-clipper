@@ -1,9 +1,9 @@
 import type { Clip, Aspect, ClipFormat, Fit, CoverSettings } from '../types';
 import { uid } from './utils';
+import { REF_COLOR, REF_COVER, REF_HOOK, REF_SUBS } from './look';
 
 export const DEFAULT_COVER: CoverSettings = {
-  time: null, focusX: 0.5, focusY: 0.4, template: 'bawah', text: null,
-  color: '#FFFFFF', accent: '#FFD60A', logo: true, textSize: 1,
+  time: null, focusX: 0.5, focusY: 0.4, text: null, textSize: 1, ...REF_COVER,
 };
 
 export interface ClipDefaults { aspect: Aspect; fit: Fit }
@@ -53,20 +53,10 @@ export function makeClip(
     normalize: false,
     musicName: null,
     musicVolume: 0.25,
-    brightness: 0,
-    contrast: 1,
-    saturation: 1,
+    ...REF_COLOR,
     subs: {
       enabled: false,
-      style: 'dinamis',
-      font: 'geist',
-      size: 6.2,
-      color: '#FFFFFF',
-      hlColor: '#9CACBC',
-      position: 'bawah',
-      maxWords: 3,
-      uppercase: true,
-      placement: 'auto',
+      ...REF_SUBS,
       lines: [],
       genStart: start,
       genEnd: end,
@@ -76,12 +66,14 @@ export function makeClip(
     watermark: { enabled: false, source: 'kumparan-putih', corner: 'ka', size: 18, opacity: 0.9 },
     cover: { ...DEFAULT_COVER },
     framing: { status: 'none', keys: [], sig: '' },
-    zoom: 'halus',
+    zoom: 'mati',
     channel: null,
     endtag: false,
     credit: false,
     split: false,
     hookTitle: false,
+    ...REF_HOOK,
+    nameTag: null,
     scores: null,
     heat: null,
     hookFront: false,
@@ -95,7 +87,7 @@ export function makeClip(
   };
 }
 
-/** Lengkapi klip dari proyek versi lama dengan nilai bawaan fitur baru (tanpa mengubah tampilannya). */
+/** Lengkapi klip dari proyek versi lama dengan nilai bawaan fitur baru. Gaya visual lama diganti gaya referensi. */
 export function migrateClip(c: Clip): Clip {
   const x = c as Partial<Clip> & Clip;
   return {
@@ -107,6 +99,10 @@ export function migrateClip(c: Clip): Clip {
     channel: x.channel ?? null,
     endtag: x.endtag ?? false,
     credit: x.credit ?? false,
-    subs: { ...x.subs, uppercase: x.subs.uppercase ?? false, placement: x.subs.placement ?? 'auto' },
+    subs: { ...x.subs, ...REF_SUBS, maxWords: x.subs.maxWords ?? REF_SUBS.maxWords },
+    hookStyle: REF_HOOK.hookStyle, hookDur: x.hookDur ?? REF_HOOK.hookDur, hookHideSubs: x.hookStyle === 'referensi' ? !!x.hookHideSubs : true,
+    template: x.template === 'referensi' ? 'referensi' : null,
+    lookOrig: x.template === 'referensi' ? x.lookOrig ?? null : null,
+    cover: { ...DEFAULT_COVER, ...(x.cover || {}), template: 'referensi', ...(x.cover?.template === 'referensi' ? {} : { accent: REF_COVER.accent }) },
   };
 }
